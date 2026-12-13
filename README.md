@@ -61,11 +61,14 @@ All seeded accounts share the password **`DemoPassword123!`**.
 ## Application Architecture
 
 ```text
-React 18 + Vite Client (Vercel)
-        │  /api/* rewrite
+React 18 + Vite Client (Vercel, /api/* rewrite)
+        │  HTTPS + JWT + double-submit CSRF
         ▼
-Express API + Zod + Multer + PDFKit (Render)
-        │  Mongoose 9
+Express Routes & Middleware (auth, RBAC, CSRF, Zod validation, Multer memory upload)
+        │  controller dispatch
+        ▼
+Services (shipment, dispute, evidence, report / PDFKit, auditChain)
+        │  canonicalize → SHA-256 hash chain (prevHash → hash) + HMAC-SHA256 tip signature
         ▼
 MongoDB Atlas (Shipments, AuditEvents, Disputes, Binary Evidence Buffers, Users)
 ```
@@ -245,62 +248,75 @@ methods require the `x-csrf-token` header and a matching `Origin`.
 
 ---
 
-## AI-Assisted Development (Code0)
+## AI Development Experience (Code0)
 
-ProofChain was built using the **Code0 VS Code extension** as an implementation partner across four
-key milestones, with every generated module independently tested and audited:
+ProofChain was built using the **Code0 VS Code extension** as a coding assistant across four core
+engineering activities, with every output independently verified and refined:
 
-### Task 1 — SHA-256 Hash-Chain & HMAC Head-Signing Engine
-- **What I asked Code0 to do:** Scaffold deterministic JSON canonicalization, SHA-256 event digest
+### 1. SHA-256 Hash-Chain & HMAC Head-Signing Engine (`canonicalJson.js`, `auditChain.service.js`)
+- **What I asked Code0 to do:** Scaffold deterministic JSON canonicalization, SHA-256 audit event
   chaining (`GENESIS` → `prevHash` → `hash`), chain verification (`verifyChain`), and HMAC-SHA256
   signing of `{ shipmentId, lastEventSeq, chainHead }`.
-- **How it helped:** Produced the initial `canonicalJson.js` utility, `auditChain.service.js`, and
-  `AuditEvent` Mongoose schema with unique `(shipment, seq)` indexing and verification error codes.
-- **Independent verification & fixes:** Wrote unit and integration tests covering payload tampering,
-  sequence gaps, and head mismatches; caught and fixed `undefined` vs. `null` object-key
-  normalization and `Date` ISO-string serialization discrepancies, and separated `HMAC_SECRET` from
-  `JWT_SECRET` (with safe fallback) so signing keys can rotate independently of session tokens.
-- **Final outcome:** Every audit event digest is reproducible across MongoDB round-trips, and both
-  payload edits and silent chain rewrites are caught deterministically.
+- **What I independently verified:** Ran the `auditChain.test.js` and `resolutionAndSignature.test.js`
+  suites, tested payload mutation to confirm `verifyChain` pins `HASH_MISMATCH` to the exact tampered
+  `seq` (alongside `SEQ_GAP`, `PREV_HASH_MISMATCH`, and `CHAIN_HEAD_MISMATCH`), and reviewed serialization
+  and key-handling logic for subtle drift.
+- **The outcome:** **Kept** the `(shipment, seq)` unique-index retry loop (up to 3 attempts in
+  `appendEvent`), `digestFields` payload layout, and fail-closed verification codes. **Changed**
+  `canonicalJson.js` normalization (omitting `undefined` while keeping `null`, normalizing `-0` to `0`,
+  serializing `Date` values via `toISOString()`, and NFC-normalizing strings sorted by UTF-16 code unit)
+  and separated `HMAC_SECRET` from `JWT_SECRET` (with fallback only when unset). **Rejected** including
+  volatile database fields (`_id`, `__v`) in event digests or exposing any route that mutates persisted
+  `AuditEvent` records.
 
-### Task 2 — Three-Way Reconciliation & Dispute Resolution Workflow
-- **What I asked Code0 to do:** Implement warehouse receipt reconciliation against purchase orders,
-  supplier dispatch declarations (`supplierDeclaredQty`), auto-dispute creation, and dispute status
-  transitions with resolution outcomes.
-- **How it helped:** Generated the receipt service logic, Zod validators, and the `DisputeRoom` /
-  Three-Way Reconciliation hero components in React.
-- **Independent verification & fixes:** Caught a dashboard exposure discrepancy where open and closed
-  exposure could overlap, splitting KPI cards into **Open exposure** (`disputed`) vs. **Resolved /
-  recovered** (`resolved`), and enforced required `resolutionOutcome` and `resolutionAmount` (`>= 0`)
-  validation on `resolved` transitions both in Zod and in `DisputeRoom.jsx`.
-- **Final outcome:** Mismatches between ordered, supplier-declared, and warehouse-received counts
-  highlight immediately, and resolved disputes record an auditable outcome and settled dollar amount.
+### 2. Zod Validation Schemas & RBAC / Security Supertest Suites (`shipment.validator.js`, `dispute.validator.js`, `shipment.test.js`, `evidenceAndVerify.test.js`)
+- **What I asked Code0 to do:** Generate strict Zod schemas for shipment creation, supplier dispatch
+  declarations, warehouse receipts, and dispute resolution, plus Supertest + `mongodb-memory-server`
+  integration tests covering role-based access rules, CSRF checks, and upload validation.
+- **What I independently verified:** Re-ran all 11 Jest suites (125 tests) to verify `403` role rejections
+  and `404` cross-supplier non-disclosure, checked `.superRefine` cross-field guards (`damagedQty >
+  receivedQty` rejection, required `resolutionOutcome` and `resolutionAmount` on `resolved` disputes), and
+  audited protected routes for authorization gaps.
+- **The outcome:** **Kept** the Zod `.superRefine` business-rule checks, double-submit CSRF middleware,
+  `404` non-disclosure for out-of-scope suppliers, and magic-byte upload inspection (`assertAllowedFileType`).
+  **Changed** `updateDisputeStatusSchema` and `DisputeRoom.jsx` from legacy `resolvedAmountCents` handling
+  to require `resolutionOutcome` and `resolutionAmount` (`>= 0`), restricted `/tamper` and `/restore`
+  endpoints and controls to `admin` only (`requireRole('admin')`), and split dashboard exposure KPIs into
+  Open (`disputed`) vs. Resolved (`resolved`) totals. **Rejected** trusting client `mimetype` headers on
+  uploads and rejected letting `procurement` users invoke tamper-demo endpoints.
 
-### Task 3 — Demo Seeder & Admin-Only Tamper Demo
-- **What I asked Code0 to do:** Build an idempotent multi-supplier demo seeder (`PO-2026-1001`
-  through `PO-2026-1005`) and `/tamper` + `/restore` endpoints so reviewers can test hash-chain
-  verification live.
-- **How it helped:** Generated the five staggered-timestamp PO scenarios, deterministic PNG generator
-  (`demoEvidence.js`), and the tamper-demo UI controls in `ChainTimeline.jsx`.
-- **Independent verification & fixes:** Discovered that Code0's initial in-place top-up logic on
-  an already-seeded `PO-2026-1003` broke its SHA-256 chain; replaced it with `--reset` support and
-  automatic detection/rebuild of stale or invalid demo POs from scratch, and tightened tamper/restore
-  route permissions and UI visibility to `admin` only (removing `procurement`).
-- **Final outcome:** `seedDemo.js` stays idempotent on healthy databases, cleanly repairs or resets
-  broken demo POs, and restricts tamper simulation strictly to admin accounts.
+### 3. Multi-PO Demo Seeder & Tamper/Restore Chain Debugging (`seedDemo.js`, `ChainTimeline.jsx`)
+- **What I asked Code0 to do:** Build an idempotent five-PO demo seeder (`PO-2026-1001` through
+  `PO-2026-1005`) with deterministic PNG evidence (`demoEvidence.js`), plus `/tamper` and `/restore`
+  workflow controls so reviewers can test hash-chain verification live.
+- **What I independently verified:** Re-ran `seedDemo.js` twice against an already-seeded database and
+  verified `verifyShipmentChain` across all five POs—reproducing and diagnosing a `chain verification failed
+  for PO-2026-1003` error, an out-of-order supplier `claimed` timestamp preceding shipment creation, and
+  the broken event sequence badge (`Broken at #7 · HASH_MISMATCH`) during tamper simulation on `PO-2026-1003`.
+- **The outcome:** **Kept** the five staggered-timestamp PO scenarios, deterministic PNG generator
+  (`demoEvidence.js`), and the `ENABLE_TAMPER_DEMO === 'true'` environment guard. **Changed** `seedDemo.js`
+  to add `--reset` CLI support and automatically rebuild stale or broken demo POs cleanly through normal
+  chain helpers while keeping seeded `User` accounts intact, fixed `PO-2026-1003` timestamp ordering, and
+  updated `ChainTimeline.jsx` to auto-verify on load and display `"The signed head matches the original
+  record; event #<N> no longer does."` when `valid === false`. **Rejected** Code0's initial in-place chain
+  patching helper that broke existing SHA-256 `prevHash`/`hash` linkage on re-seed.
 
-### Task 4 — Deployment Routing, MongoDB Evidence Persistence & UI Polish
-- **What I asked Code0 to do:** Configure Vercel `/api/*` rewrites to Render, populate supplier names,
-  add loading skeletons, and move Multer evidence storage off local disk into MongoDB.
-- **How it helped:** Scaffolded `vercel.json` proxy rewrites, `Dashboard` skeleton states with the
-  3-second cold-start banner, the drag-and-drop `EvidenceManager` dropzone, and Mongoose schema updates.
-- **Independent verification & fixes:** Caught unpopulated supplier IDs on `GET /api/shipments` (fixed
-  by exposing `supplierId` + `supplierName` while preserving raw `supplier` ID for scoping), fixed a
-  global `p { max-width: 70ch }` CSS rule clipping the full-width dispute summary callout, and
-  migrated Multer `memoryStorage` uploads and seeded PNGs to MongoDB binary `Buffer`s (`Evidence.data`,
-  `select: false`) so evidence thumbnails persist cleanly across Render restarts.
-- **Final outcome:** All 11 Jest suites (125 tests) and the Vite production build pass cleanly, and
-  live walkthrough screenshots and evidence thumbnails render end-to-end on Vercel + Render + Atlas.
+### 4. MongoDB Binary Evidence Storage & Dashboard Clarity (`Evidence.js`, `evidence.service.js`, `Dashboard.jsx`, `ShipmentDetail.jsx`, `base.css`)
+- **What I asked Code0 to do:** Configure Vercel `/api/*` proxy rewrites to Render, populate real
+  supplier names in the dashboard, add loading skeletons and drag-and-drop evidence previews, and move
+  Multer `memoryStorage()` uploads and seeded PNGs off ephemeral local disk into MongoDB `Buffer` storage.
+- **What I independently verified:** Tested evidence upload/download round-trips and legacy fallback
+  behavior against `MongoMemoryServer`, audited `Evidence.toJSON` and default `.select()` projections to
+  ensure binary buffers stay excluded from list payloads, and verified live `1280x800` screenshots in a
+  browser (`img.complete && img.naturalWidth > 0`, real supplier names, `"—"` for non-disputed *Days open*,
+  and full-width dispute callout spacing).
+- **The outcome:** **Kept** Multer `memoryStorage()` (5 MB limit), `Evidence.data` (`select: false`), legacy
+  `storagePath` read fallback, dashboard skeletons with the 3-second cold-start banner, and
+  `URL.createObjectURL` cleanup in `EvidenceManager.jsx`. **Changed** `GET /api/shipments` serialization to
+  expose `supplierId` and `supplierName` alongside raw `supplier` ID for role scoping, explicitly stripped
+  `data` and `storagePath` in `Evidence.toJSON`, and added `max-width: none` to `.dispute-summary` in
+  `base.css` (overriding a global `70ch` paragraph rule clipping the banner). **Rejected** storing uploaded
+  or seeded evidence files on ephemeral container disk in production.
 
 ---
 
