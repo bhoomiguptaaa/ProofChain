@@ -1,0 +1,40 @@
+# Dependencies
+node_modules/
+
+# Secrets and local configuration (NEVER commit these)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+secrets/
+
+# Logs and debug output
+*.log
+npm-debug.log*
+debug.log*
+
+# Build output and test artefacts
+dist/
+build/
+coverage/
+.nyc_output/
+
+# Uploaded files (Phase 6 decides whether uploads exist at all)
+server/public/uploads/
+
+# Backups and database dumps
+*.bak
+*.backup
+*.dump
+*.sql
+*.orig
+*.rej
+
+# OS / editor noise
+.DS_Store
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
