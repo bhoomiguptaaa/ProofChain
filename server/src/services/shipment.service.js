@@ -364,6 +364,47 @@ async function verifyShipmentChain(actor, shipmentId) {
   return result;
 }
 
+/**
+ * Unauthenticated proof for the holder of a shipment's `publicVerifyToken`.
+ * Returns only non-sensitive summary fields: no items, prices, users, comments,
+ * or evidence metadata. The chain is recomputed on every call.
+ *
+ * @param {string} token
+ * @returns {Promise<object>}
+ */
+async function publicVerify(token) {
+  const value = typeof token === 'string' ? token.trim() : '';
+
+  if (value === '') {
+    throw new AppError('Verification token not found', 404, {
+      code: 'VERIFY_TOKEN_NOT_FOUND',
+    });
+  }
+
+  const shipment = await Shipment.findOne({ publicVerifyToken: value });
+
+  if (!shipment) {
+    throw new AppError('Verification token not found', 404, {
+      code: 'VERIFY_TOKEN_NOT_FOUND',
+    });
+  }
+
+  const result = await verifyChain(shipment._id);
+
+  const headMatches = result.valid && result.headHash === shipment.chainHead;
+
+  return {
+    valid: Boolean(headMatches),
+    poNumber: shipment.poNumber,
+    status: shipment.status,
+    totalEvents: result.totalEvents,
+    headHash: result.headHash || null,
+    firstBrokenSeq: headMatches ? null : result.firstBrokenSeq ?? null,
+    reason: headMatches ? null : result.reason || 'CHAIN_HEAD_MISMATCH',
+    verifiedAt: new Date().toISOString(),
+  };
+}
+
 module.exports = {
   createShipment,
   listShipments,
@@ -371,4 +412,5 @@ module.exports = {
   receiveShipment,
   getTimeline,
   verifyShipmentChain,
+  publicVerify,
 };

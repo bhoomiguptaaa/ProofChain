@@ -21,8 +21,8 @@ build/
 coverage/
 .nyc_output/
 
-# Uploaded files (Phase 6 decides whether uploads exist at all)
-server/public/uploads/
+# Uploaded evidence files live outside the web root and are never committed
+server/uploads/
 
 # Backups and database dumps
 *.bak
