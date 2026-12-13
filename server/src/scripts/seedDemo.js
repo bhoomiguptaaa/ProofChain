@@ -1,23 +1,23 @@
 'use strict';
 
+const fs = require('fs/promises');
+const path = require('path');
 const bcrypt = require('bcryptjs');
 
 const User = require('../models/User');
 const Shipment = require('../models/Shipment');
 const Dispute = require('../models/Dispute');
 const Evidence = require('../models/Evidence');
+const AuditEvent = require('../models/AuditEvent');
 const {
   createShipment,
   receiveShipment,
   recordSupplierClaim,
+  verifyShipmentChain,
 } = require('../services/shipment.service');
 const { addDisputeComment, updateDisputeStatus } = require('../services/dispute.service');
-const { uploadEvidence } = require('../services/evidence.service');
-const {
-  setSignatureSecret,
-  verifyChain,
-  verifyShipmentHeadSignature,
-} = require('../services/auditChain.service');
+const { resolveUploadDir, uploadEvidence } = require('../services/evidence.service');
+const { setSignatureSecret } = require('../services/auditChain.service');
 const { buildDamagedPalletPng, buildIntakeTallyPng } = require('./demoEvidence');
 
 const SALT_ROUNDS = 12;
@@ -58,6 +58,14 @@ const DEMO_USERS = [
     name: supplier.name,
     role: 'supplier',
   })),
+];
+
+const DEMO_PO_NUMBERS = [
+  'PO-2026-1001',
+  'PO-2026-1002',
+  'PO-2026-1003',
+  'PO-2026-1004',
+  'PO-2026-1005',
 ];
 
 const EVIDENCE_CAPTION = 'Damaged pallet photo — Bay 4 receiving';
@@ -106,76 +114,134 @@ async function backdate(model, id, when) {
 }
 
 /**
- * Records the supplier's declared quantity if the shipment has none yet. Only
- * reachable on a database seeded by an older version, where the claimed
- * quantity was missing; it appends a real chain event, never an edit.
+ * Deletes all shipment-scoped demo records (`AuditEvent`, `Dispute`,
+ * `Evidence`, `Shipment`) for the given PO numbers while leaving seeded
+ * `User` accounts intact. Also removes any orphaned evidence files on disk.
  *
- * @returns {Promise<object>} the (possibly updated) shipment
+ * @param {string[]} poNumbers
+ * @returns {Promise<number>} count of deleted shipments
  */
-async function ensureSupplierClaim(shipment, actor, declaredQty, when) {
-  const declared = shipment.items.some(
-    (item) => item.supplierDeclaredQty !== null && item.supplierDeclaredQty !== undefined
-  );
-
-  if (declared) {
-    return shipment;
+async function deleteShipmentsByPoNumbers(poNumbers) {
+  if (!Array.isArray(poNumbers) || poNumbers.length === 0) {
+    return 0;
   }
 
-  return recordSupplierClaim(actor, shipment._id, {
-    items: [{ sku: shipment.items[0].sku, supplierDeclaredQty: declaredQty }],
-    eventTimestamp: when,
-  });
+  const existing = await Shipment.find({ poNumber: { $in: poNumbers } })
+    .select('_id')
+    .lean();
+
+  if (existing.length === 0) {
+    return 0;
+  }
+
+  const shipmentIds = existing.map((shipment) => shipment._id);
+  const evidenceDocs = await Evidence.find({ shipment: { $in: shipmentIds } })
+    .select('storagePath')
+    .lean();
+
+  await Promise.all([
+    AuditEvent.deleteMany({ shipment: { $in: shipmentIds } }),
+    Dispute.deleteMany({ shipment: { $in: shipmentIds } }),
+    Evidence.deleteMany({ shipment: { $in: shipmentIds } }),
+    Shipment.deleteMany({ _id: { $in: shipmentIds } }),
+  ]);
+
+  const uploadDir = resolveUploadDir();
+  await Promise.all(
+    evidenceDocs
+      .filter((doc) => doc.storagePath)
+      .map((doc) =>
+        fs.unlink(path.join(uploadDir, path.basename(doc.storagePath))).catch(() => {})
+      )
+  );
+
+  return existing.length;
 }
 
 /**
- * Uploads the demo evidence files to a shipment that has none. The bytes are
- * generated PNGs written through the normal upload path, so they land in the
- * uploads directory with a SHA-256 already committed to the audit chain.
- *
- * @param {object} shipment
- * @param {{ id: unknown, role: string }} actor
- * @param {{ buffer: Buffer, mimetype: string, originalname: string, caption: string }[]} files
- * @param {Date} when
- * @returns {Promise<boolean>} whether anything was uploaded
+ * Checks whether an existing demo shipment is missing required demo fields/files
+ * or fails `verifyShipmentChain` (chain integrity or HMAC head signature).
  */
-async function ensureEvidence(shipment, actor, files, when) {
-  const existing = await Evidence.exists({ shipment: shipment._id });
+async function needsDemoReset(
+  shipment,
+  actor,
+  { requireDeclaredQty = false, minEvidenceCount = 0, requireResolvedDispute = false } = {}
+) {
+  if (requireDeclaredQty) {
+    const hasDeclared =
+      Array.isArray(shipment.items) &&
+      shipment.items.some(
+        (item) =>
+          item.supplierDeclaredQty !== null && item.supplierDeclaredQty !== undefined
+      );
 
-  if (existing) {
-    return false;
+    if (!hasDeclared) {
+      return true;
+    }
   }
 
-  for (const file of files) {
-    await uploadEvidence(
-      actor,
-      shipment._id,
-      {
-        buffer: file.buffer,
-        mimetype: file.mimetype,
-        originalname: file.originalname,
-      },
-      file.caption,
-      { eventTimestamp: when }
-    );
+  if (minEvidenceCount > 0) {
+    const evidenceCount = await Evidence.countDocuments({ shipment: shipment._id });
+
+    if (evidenceCount < minEvidenceCount) {
+      return true;
+    }
   }
 
-  return true;
+  if (requireResolvedDispute) {
+    const dispute = await Dispute.findOne({ shipment: shipment._id }).lean();
+
+    if (
+      !dispute ||
+      dispute.status !== 'resolved' ||
+      !dispute.resolutionOutcome ||
+      dispute.resolutionAmount === null ||
+      dispute.resolutionAmount === undefined
+    ) {
+      return true;
+    }
+  }
+
+  const verification = await verifyShipmentChain(actor, shipment._id);
+
+  return !verification.valid || !verification.signatureValid;
+}
+
+/**
+ * Returns an existing healthy demo shipment as-is, or deletes a stale/broken
+ * one so the caller can recreate it cleanly from scratch.
+ */
+async function prepareShipmentSlot(poNumber, actor, requirements) {
+  const existing = await Shipment.findOne({ poNumber });
+
+  if (!existing) {
+    return { shipment: null, resetNow: false };
+  }
+
+  if (await needsDemoReset(existing, actor, requirements)) {
+    await deleteShipmentsByPoNumbers([poNumber]);
+    return { shipment: null, resetNow: true };
+  }
+
+  return { shipment: existing, resetNow: false };
 }
 
 /**
  * Seeds the demo dataset: six accounts, three suppliers, five shipments in every
- * state, one evidence photo, one resolved dispute.
+ * state, evidence photos, and one resolved dispute.
  *
- * Everything is keyed on stable natural keys (email, PO number), so running it
- * again creates nothing and never rewrites an existing chain. When a shipment is
- * created, every event gets an explicit historical timestamp so the timeline
- * reads realistically and still verifies bit-for-bit.
+ * When `reset` is true (or `--reset` is passed on the CLI), all five demo POs
+ * and their chained events, disputes, and evidence are deleted first and rebuilt
+ * cleanly while preserving user accounts. Otherwise, existing healthy POs are
+ * left untouched and any stale or broken demo PO is automatically reset and
+ * rebuilt from scratch through the normal event helpers.
  *
  * Expects an open mongoose connection; the CLI `main()` owns it.
  *
+ * @param {{ reset?: boolean }} [options]
  * @returns {Promise<object>} summary of what exists after the run
  */
-async function seedDemo() {
+async function seedDemo({ reset = false } = {}) {
   const now = Date.now();
   const at = (offsetMs) => new Date(now - offsetMs);
 
@@ -196,6 +262,12 @@ async function seedDemo() {
     byKey[spec.key || spec.role] = result.user;
   }
 
+  let resetAllCount = 0;
+
+  if (reset) {
+    resetAllCount = await deleteShipmentsByPoNumbers(DEMO_PO_NUMBERS);
+  }
+
   const procurementActor = {
     id: byKey.procurement._id,
     role: byKey.procurement.role,
@@ -203,6 +275,10 @@ async function seedDemo() {
   const warehouseActor = {
     id: byKey.warehouse._id,
     role: byKey.warehouse.role,
+  };
+  const adminActor = {
+    id: byKey.admin._id,
+    role: byKey.admin.role,
   };
   const apexActor = { id: byKey.apex._id, role: 'supplier' };
   const meridianActor = { id: byKey.meridian._id, role: 'supplier' };
@@ -218,7 +294,10 @@ async function seedDemo() {
     const evidenced = at(4 * DAY - 2 * HOUR);
     const responded = at(3 * DAY);
 
-    let shipment = await Shipment.findOne({ poNumber });
+    let { shipment, resetNow } = await prepareShipmentSlot(poNumber, adminActor, {
+      requireDeclaredQty: true,
+      minEvidenceCount: 1,
+    });
     let createdNow = false;
 
     if (!shipment) {
@@ -270,12 +349,10 @@ async function seedDemo() {
         await backdate(Dispute, receipt.dispute._id, received);
       }
 
+      shipment = await Shipment.findById(shipment._id);
       await backdate(Shipment, shipment._id, created);
       createdNow = true;
     }
-
-    // Older demo databases may predate the structured claim.
-    shipment = await ensureSupplierClaim(shipment, apexActor, 500, claimed);
 
     const dispute = await Dispute.findOne({ shipment: shipment._id }).lean();
     const evidenceCount = await Evidence.countDocuments({ shipment: shipment._id });
@@ -283,6 +360,7 @@ async function seedDemo() {
     shipments.push({
       poNumber,
       created: createdNow,
+      reset: reset || resetNow,
       status: shipment.status,
       financialExposureCents: shipment.financialExposureCents,
       publicVerifyToken: shipment.publicVerifyToken,
@@ -302,7 +380,7 @@ async function seedDemo() {
     const created = at(3 * DAY);
     const received = at(3 * DAY - 6 * HOUR);
 
-    let shipment = await Shipment.findOne({ poNumber });
+    let { shipment, resetNow } = await prepareShipmentSlot(poNumber, adminActor);
     let createdNow = false;
 
     if (!shipment) {
@@ -333,6 +411,7 @@ async function seedDemo() {
     shipments.push({
       poNumber,
       created: createdNow,
+      reset: reset || resetNow,
       status: shipment.status,
       financialExposureCents: shipment.financialExposureCents,
       publicVerifyToken: shipment.publicVerifyToken,
@@ -352,11 +431,14 @@ async function seedDemo() {
   {
     const poNumber = 'PO-2026-1003';
     const created = at(DAY + 4 * HOUR);
-    const claimed = at(DAY + 6 * HOUR);
+    const claimed = at(DAY + 2 * HOUR);
     const received = at(6 * HOUR);
     const evidenced = at(5 * HOUR);
 
-    let shipment = await Shipment.findOne({ poNumber });
+    let { shipment, resetNow } = await prepareShipmentSlot(poNumber, adminActor, {
+      requireDeclaredQty: true,
+      minEvidenceCount: 2,
+    });
     let createdNow = false;
 
     if (!shipment) {
@@ -393,39 +475,42 @@ async function seedDemo() {
         await backdate(Dispute, receipt.dispute._id, received);
       }
 
-      await backdate(Shipment, shipment._id, created);
-      createdNow = true;
-    }
-
-    // Older demo databases may predate the structured claim.
-    shipment = await ensureSupplierClaim(shipment, meridianActor, 300, claimed);
-
-    // Two generated PNGs on disk: the tally sheet and the dock-side photo.
-    await ensureEvidence(
-      shipment,
-      warehouseActor,
-      [
+      // Two generated PNGs on disk: the tally sheet and the dock-side photo.
+      await uploadEvidence(
+        warehouseActor,
+        shipment._id,
         {
           buffer: buildIntakeTallyPng(),
           mimetype: 'image/png',
           originalname: TALLY_FILENAME,
-          caption: TALLY_CAPTION,
         },
+        TALLY_CAPTION,
+        { eventTimestamp: evidenced }
+      );
+
+      await uploadEvidence(
+        warehouseActor,
+        shipment._id,
         {
           buffer: buildDamagedPalletPng(),
           mimetype: 'image/png',
           originalname: DOCK_FILENAME,
-          caption: DOCK_CAPTION,
         },
-      ],
-      evidenced
-    );
+        DOCK_CAPTION,
+        { eventTimestamp: new Date(evidenced.getTime() + 60 * 1000) }
+      );
+
+      shipment = await Shipment.findById(shipment._id);
+      await backdate(Shipment, shipment._id, created);
+      createdNow = true;
+    }
 
     const dispute = await Dispute.findOne({ shipment: shipment._id }).lean();
 
     shipments.push({
       poNumber,
       created: createdNow,
+      reset: reset || resetNow,
       status: shipment.status,
       financialExposureCents: shipment.financialExposureCents,
       publicVerifyToken: shipment.publicVerifyToken,
@@ -446,7 +531,9 @@ async function seedDemo() {
     const received = at(DAY + 8 * HOUR);
     const resolved = at(20 * HOUR);
 
-    let shipment = await Shipment.findOne({ poNumber });
+    let { shipment, resetNow } = await prepareShipmentSlot(poNumber, adminActor, {
+      requireResolvedDispute: true,
+    });
     let createdNow = false;
 
     if (!shipment) {
@@ -494,6 +581,7 @@ async function seedDemo() {
     shipments.push({
       poNumber,
       created: createdNow,
+      reset: reset || resetNow,
       status: shipment.status,
       financialExposureCents: shipment.financialExposureCents,
       publicVerifyToken: shipment.publicVerifyToken,
@@ -512,7 +600,7 @@ async function seedDemo() {
     const poNumber = 'PO-2026-1005';
     const created = at(2 * HOUR);
 
-    let shipment = await Shipment.findOne({ poNumber });
+    let { shipment, resetNow } = await prepareShipmentSlot(poNumber, adminActor);
     let createdNow = false;
 
     if (!shipment) {
@@ -537,6 +625,7 @@ async function seedDemo() {
     shipments.push({
       poNumber,
       created: createdNow,
+      reset: reset || resetNow,
       status: shipment.status,
       financialExposureCents: shipment.financialExposureCents,
       publicVerifyToken: shipment.publicVerifyToken,
@@ -556,13 +645,13 @@ async function seedDemo() {
 
   for (const entry of shipments) {
     const shipment = await Shipment.findOne({ poNumber: entry.poNumber });
-    const chain = await verifyChain(shipment._id);
+    const result = await verifyShipmentChain(adminActor, shipment._id);
 
     verification.push({
       poNumber: entry.poNumber,
-      chainValid: Boolean(chain.valid),
-      totalEvents: chain.totalEvents,
-      signatureValid: verifyShipmentHeadSignature(shipment),
+      chainValid: Boolean(result.valid),
+      totalEvents: result.totalEvents,
+      signatureValid: Boolean(result.signatureValid),
     });
   }
 
@@ -578,7 +667,13 @@ async function seedDemo() {
     );
   }
 
-  return { accounts, shipments, verification };
+  return {
+    accounts,
+    shipments,
+    verification,
+    reset: Boolean(reset),
+    resetAllCount,
+  };
 }
 
 function printSummary(summary) {
@@ -586,7 +681,11 @@ function printSummary(summary) {
     (total, shipment) => total + (shipment.evidenceCount || 0),
     0
   );
-  console.log('[seed] Demo data ready (idempotent - re-running changes nothing).');
+  console.log(
+    summary.reset
+      ? '[seed] Demo data reset and ready.'
+      : '[seed] Demo data ready (idempotent - re-running changes nothing).'
+  );
   console.log('');
   console.log('[seed] Demo accounts');
   console.log(`[seed]   password for all six: ${DEMO_PASSWORD}`);
@@ -608,7 +707,11 @@ function printSummary(summary) {
   console.log('[seed] Shipments');
 
   for (const shipment of summary.shipments) {
-    const state = shipment.created ? 'created' : 'already existed';
+    const state = shipment.reset
+      ? 'reset and recreated'
+      : shipment.created
+        ? 'created'
+        : 'already existed';
     const dispute = shipment.disputeStatus ? `, dispute=${shipment.disputeStatus}` : '';
     const resolution = shipment.resolutionOutcome
       ? `, ${shipment.resolutionOutcome} $${Number(shipment.resolutionAmount || 0).toFixed(2)}`
@@ -659,10 +762,12 @@ function printSummary(summary) {
 }
 
 /** CLI entrypoint: validates env, connects, seeds, prints, disconnects. */
-async function main() {
+async function main(argv = process.argv.slice(2)) {
   // Imported lazily so importing this module (for tests) never touches dotenv.
   const { loadEnv } = require('../config/env');
   const { connectDb, disconnectDb } = require('../config/db');
+
+  const reset = Array.isArray(argv) && argv.includes('--reset');
 
   let config;
 
@@ -680,7 +785,7 @@ async function main() {
 
     await connectDb(config.MONGO_URI);
 
-    const summary = await seedDemo();
+    const summary = await seedDemo({ reset });
 
     printSummary(summary);
   } catch (err) {
@@ -700,4 +805,10 @@ if (require.main === module) {
   main();
 }
 
-module.exports = { seedDemo, main, DEMO_PASSWORD, DEMO_USERS };
+module.exports = {
+  seedDemo,
+  main,
+  DEMO_PASSWORD,
+  DEMO_USERS,
+  DEMO_PO_NUMBERS,
+};
