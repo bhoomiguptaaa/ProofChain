@@ -6,11 +6,23 @@ import {
   DISPUTE_STATUS_LABELS,
   DISPUTE_STATUS_OPTIONS,
   RESOLUTION_OUTCOME_OPTIONS,
-  dollarsToCents,
   formatDateTime,
+  formatDollars,
   formatMoney,
   resolutionOutcomeLabel,
 } from './helpers';
+
+function formatResolvedAmount(record) {
+  if (record.resolutionAmount !== null && record.resolutionAmount !== undefined) {
+    return formatDollars(record.resolutionAmount);
+  }
+
+  if (record.resolvedAmountCents !== null && record.resolvedAmountCents !== undefined) {
+    return formatMoney(record.resolvedAmountCents);
+  }
+
+  return null;
+}
 
 const STATUS_BADGES = {
   open: 'badge-warning',
@@ -65,8 +77,23 @@ export default function DisputeRoom({ dispute, canUpdateStatus, onChange }) {
     setResolvedDollars(exposureDollars);
   }, [dispute._id, exposureDollars]);
 
+  // Avoid defaulting the dropdown to the status the dispute is already in.
+  useEffect(() => {
+    setNextStatus((current) => {
+      if (current !== dispute.status) {
+        return current;
+      }
+
+      const fallback = DISPUTE_STATUS_OPTIONS.find(
+        (option) => option.value !== dispute.status
+      );
+      return fallback ? fallback.value : 'resolved';
+    });
+  }, [dispute._id, dispute.status]);
+
   const resolving = nextStatus === 'resolved';
   const activeStep = STEP_INDEX[dispute.status] ?? 0;
+  const resolvedAmountText = formatResolvedAmount(dispute);
 
   async function handleComment(event) {
     event.preventDefault();
@@ -100,7 +127,12 @@ export default function DisputeRoom({ dispute, canUpdateStatus, onChange }) {
     // Resolution detail is only meaningful on the closing transition, and both
     // fields are required there: an outcome without an amount (or the reverse)
     // leaves the record ambiguous.
-    const cents = resolving ? dollarsToCents(resolvedDollars) : undefined;
+    const parsedAmount =
+      resolving && resolvedDollars.trim() !== '' ? Number(resolvedDollars) : null;
+    const resolutionAmount =
+      resolving && parsedAmount !== null && Number.isFinite(parsedAmount)
+        ? Math.round(parsedAmount * 100) / 100
+        : undefined;
 
     if (resolving && !resolutionOutcome) {
       setStatusError({ message: 'Choose a resolution outcome before resolving.' });
@@ -108,14 +140,8 @@ export default function DisputeRoom({ dispute, canUpdateStatus, onChange }) {
       return;
     }
 
-    if (resolving && (cents === null || resolvedDollars.trim() === '')) {
-      setStatusError({ message: 'Enter the settled amount in dollars (0 or more).' });
-      setUpdating(false);
-      return;
-    }
-
-    if (resolving && cents < 0) {
-      setStatusError({ message: 'Enter a settled amount of 0 or more.' });
+    if (resolving && (resolutionAmount === undefined || resolutionAmount < 0)) {
+      setStatusError({ message: 'Enter a resolution amount of 0 or more.' });
       setUpdating(false);
       return;
     }
@@ -124,19 +150,18 @@ export default function DisputeRoom({ dispute, canUpdateStatus, onChange }) {
       const updated = await updateDisputeStatus(dispute._id, {
         status: nextStatus,
         ...(note.trim() ? { note: note.trim() } : {}),
-        ...(resolving ? { resolutionOutcome, resolvedAmountCents: cents } : {}),
+        ...(resolving ? { resolutionOutcome, resolutionAmount } : {}),
       });
+
+      const updatedAmountText = formatResolvedAmount(updated);
 
       setNote('');
       setNotice(
         updated.status === 'resolved'
-          ? `Dispute resolved as ${resolutionOutcomeLabel(
-              updated.resolutionOutcome
-            )}${
-              updated.resolvedAmountCents === null ||
-              updated.resolvedAmountCents === undefined
+          ? `Dispute resolved as ${resolutionOutcomeLabel(updated.resolutionOutcome)}${
+              updatedAmountText === null
                 ? ' with no money settled.'
-                : ` for ${formatMoney(updated.resolvedAmountCents)}.`
+                : ` for ${updatedAmountText}.`
             }`
           : `Dispute status is now ${
               DISPUTE_STATUS_LABELS[updated.status] || updated.status
@@ -214,13 +239,8 @@ export default function DisputeRoom({ dispute, canUpdateStatus, onChange }) {
               <dd>{resolutionOutcomeLabel(dispute.resolutionOutcome)}</dd>
             </div>
             <div>
-              <dt>Settled amount</dt>
-              <dd>
-                {dispute.resolvedAmountCents === null ||
-                dispute.resolvedAmountCents === undefined
-                  ? 'No money settled'
-                  : formatMoney(dispute.resolvedAmountCents)}
-              </dd>
+              <dt>Resolution amount</dt>
+              <dd>{resolvedAmountText ?? 'No money settled'}</dd>
             </div>
             <div>
               <dt>Resolved at</dt>
@@ -353,7 +373,7 @@ export default function DisputeRoom({ dispute, canUpdateStatus, onChange }) {
               <div className="form-grid two-col">
                 <div className="field">
                   <label className="field-label" htmlFor="dispute-outcome">
-                    Resolution outcome
+                    Outcome
                   </label>
                   <select
                     id="dispute-outcome"
@@ -373,7 +393,7 @@ export default function DisputeRoom({ dispute, canUpdateStatus, onChange }) {
 
                 <div className="field">
                   <label className="field-label" htmlFor="dispute-amount">
-                    Settled / recovered amount ($)
+                    Resolution amount ($)
                   </label>
                   <input
                     id="dispute-amount"

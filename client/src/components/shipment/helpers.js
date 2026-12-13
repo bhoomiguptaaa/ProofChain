@@ -33,12 +33,10 @@ export const DISPUTE_STATUS_OPTIONS = [
 
 /** How a resolved dispute can be closed; the server validates the same list. */
 export const RESOLUTION_OUTCOME_LABELS = {
-  credit_note: 'Credit Note',
-  replacement_shipped: 'Replacement Shipped',
-  partial_refund: 'Partial Refund',
+  credit_note: 'Credit note',
+  replacement: 'Replacement',
   write_off: 'Write-off',
-  claim_rejected: 'Claim Rejected',
-  settled: 'Settled',
+  claim_rejected: 'Claim rejected',
 };
 
 export const RESOLUTION_OUTCOME_OPTIONS = Object.entries(RESOLUTION_OUTCOME_LABELS).map(
@@ -73,6 +71,11 @@ const currency = new Intl.NumberFormat('en-US', {
 /** Integer minor units in, `$1,234.56` out. */
 export function formatMoney(cents) {
   return currency.format((Number(cents) || 0) / 100);
+}
+
+/** Whole currency units in (e.g. 100 or 12.5), `$100.00` out. */
+export function formatDollars(amount) {
+  return currency.format(Number(amount) || 0);
 }
 
 export function formatDateTime(value) {

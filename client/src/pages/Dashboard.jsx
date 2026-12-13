@@ -88,9 +88,13 @@ function severityUnits(shipment) {
   );
 }
 
-/** Whole days since the PO was raised; null once the shipment is resolved. */
+/**
+ * Whole days a dispute has been open. Only disputed shipments have a clock
+ * running, so every other status renders an em dash instead of a misleading
+ * age for a PO that is simply awaiting a receipt.
+ */
 function daysOpen(shipment) {
-  if (shipment.status === 'resolved') {
+  if (shipment.status !== 'disputed') {
     return null;
   }
 
@@ -148,12 +152,79 @@ function toCents(dollars) {
   return Math.round(Number(dollars) * 100);
 }
 
+/** Animated placeholders: the shape of the page, without the flash of zeros. */
+function StatSkeletons() {
+  return (
+    <div className="stat-grid" aria-hidden="true">
+      {[0, 1, 2, 3].map((index) => (
+        <div className="stat-card skeleton-card" key={index}>
+          <span className="skeleton skeleton-line skeleton-line--sm" />
+          <span className="skeleton skeleton-value" />
+          <span className="skeleton skeleton-line skeleton-line--xs" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ChartSkeleton() {
+  return (
+    <section className="exposure-chart" aria-hidden="true">
+      <div className="exposure-chart-head">
+        <span className="skeleton skeleton-line skeleton-chart-title" />
+        <span className="skeleton skeleton-line skeleton-chart-sub" />
+      </div>
+      <div className="chart-bars">
+        {[0, 1].map((index) => (
+          <div className="chart-row" key={index}>
+            <span className="skeleton skeleton-line skeleton-line--md" />
+            <span className="chart-track skeleton-track" />
+            <span className="skeleton skeleton-line skeleton-chart-value" />
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function TableSkeleton({ rows = 5 }) {
+  return (
+    <div className="table-wrap" aria-hidden="true">
+      <table className="data-table skeleton-table">
+        <thead>
+          <tr>
+            {['PO number', 'Supplier', 'Date', 'Status', 'Severity', 'Exposure', 'Days open', ''].map(
+              (heading, index) => (
+                <th scope="col" key={`${heading}-${index}`}>
+                  {heading}
+                </th>
+              )
+            )}
+          </tr>
+        </thead>
+        <tbody>
+          {Array.from({ length: rows }, (_, row) => (
+            <tr key={row}>
+              {Array.from({ length: 8 }, (_, cell) => (
+                <td key={cell}>
+                  <span className="skeleton skeleton-line" />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export default function Dashboard() {
   const { user } = useAuth();
   const canCreate = user && (user.role === 'procurement' || user.role === 'admin');
 
   const [shipments, setShipments] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [slowLoad, setSlowLoad] = useState(false);
   const [loadError, setLoadError] = useState(null);
   const [filter, setFilter] = useState('all');
   const [search, setSearch] = useState('');
@@ -186,6 +257,19 @@ export default function Dashboard() {
     loadShipments();
   }, [loadShipments]);
 
+  // A warm API answers in milliseconds; anything past three seconds is almost
+  // always the free-tier instance waking up, so say so instead of spinning.
+  useEffect(() => {
+    if (!loading) {
+      setSlowLoad(false);
+      return undefined;
+    }
+
+    const timer = window.setTimeout(() => setSlowLoad(true), 3000);
+
+    return () => window.clearTimeout(timer);
+  }, [loading]);
+
   useEffect(() => {
     if (!canCreate) {
       return;
@@ -217,6 +301,18 @@ export default function Dashboard() {
 
   const supplierLabel = useCallback(
     (shipment) => {
+      // The list endpoint now populates the supplier, so prefer the real name
+      // it sends and only fall back to a client-side directory lookup.
+      const populated = shipment.supplierId && shipment.supplierId.name;
+
+      if (populated) {
+        return populated;
+      }
+
+      if (shipment.supplierName) {
+        return shipment.supplierName;
+      }
+
       const known = supplierNames.get(String(shipment.supplier));
 
       if (known) {
@@ -227,8 +323,7 @@ export default function Dashboard() {
         return user.name;
       }
 
-      // The list endpoint returns a supplier id, not a name; show a short
-      // reference rather than pretending to know it.
+      // Last resort: a short reference beats pretending to know the name.
       return `Supplier ${String(shipment.supplier).slice(-6)}`;
     },
     [supplierNames, user]
@@ -268,11 +363,6 @@ export default function Dashboard() {
     return {
       count: disputed.length,
       affectedUnits: disputed.reduce((sum, shipment) => sum + severityUnits(shipment), 0),
-      exposure: disputed.reduce(
-        (sum, shipment) => sum + (Number(shipment.financialExposureCents) || 0),
-        0
-      ),
-      target: disputed[0] || null,
       visible: disputed.length > 0,
     };
   }, [shipments]);
@@ -439,6 +529,9 @@ export default function Dashboard() {
           )}
         </div>
 
+        {loading && <StatSkeletons />}
+
+        {!loading && (
         <div className="stat-grid">
           <div className="stat-card">
             <div className="stat-card-head">
@@ -483,6 +576,13 @@ export default function Dashboard() {
             <span className="stat-footnote">Exposure closed on resolved POs</span>
           </div>
         </div>
+        )}
+
+        {loading && slowLoad && (
+          <div className="alert alert-info cold-start" role="status">
+            Waking up the server, this can take up to a minute…
+          </div>
+        )}
 
         {successMessage && (
           <div className="alert alert-success dashboard-feedback" role="status">
@@ -688,6 +788,8 @@ export default function Dashboard() {
           </section>
         )}
 
+        {loading && <ChartSkeleton />}
+
         {!loading && !loadError && shipments.length > 0 && (
           <section className="exposure-chart" aria-labelledby="exposure-chart-title">
             <div className="exposure-chart-head">
@@ -775,10 +877,9 @@ export default function Dashboard() {
         </div>
 
         {loading && (
-          <div className="page-loading" role="status" aria-live="polite">
-            <span className="spinner" aria-hidden="true" />
+          <p className="visually-hidden" role="status" aria-live="polite">
             Loading shipments…
-          </div>
+          </p>
         )}
 
         {!loading && loadError && (
@@ -823,50 +924,38 @@ export default function Dashboard() {
 
         {!loading && !loadError && reconciliation.visible && (
           <section
-            className="recon-banner"
+            className="recon-banner recon-banner--compact"
             role="alert"
             aria-labelledby="reconciliation-title"
           >
-            <div className="recon-main">
-              <p className="eyebrow">Reconciliation alert</p>
-              <h2 className="recon-title" id="reconciliation-title">
+            <span className="recon-banner-icon" aria-hidden="true">
+              <TriangleAlert />
+            </span>
+            <p className="recon-banner-text" id="reconciliation-title">
+              <strong>
                 {reconciliation.count} active{' '}
-                {reconciliation.count === 1 ? 'discrepancy' : 'discrepancies'} awaiting
-                resolution
-              </h2>
-              <p className="recon-text">
-                {reconciliation.affectedUnits}{' '}
-                {reconciliation.affectedUnits === 1 ? 'unit is' : 'units are'} missing or
-                damaged across these deliveries. Resolve each dispute to release the
-                exposure.
-              </p>
-            </div>
-
-            <dl className="recon-stats">
-              <div>
-                <dt>Active disputes</dt>
-                <dd>{reconciliation.count}</dd>
-              </div>
-              <div>
-                <dt>Missing / damaged</dt>
-                <dd>{reconciliation.affectedUnits} units</dd>
-              </div>
-              <div>
-                <dt>Financial exposure</dt>
-                <dd>{formatMoney(reconciliation.exposure)}</dd>
-              </div>
-            </dl>
-
-            {reconciliation.target && (
-              <Link
-                className="btn btn-primary recon-action"
-                to={`/shipments/${reconciliation.target._id}`}
-              >
-                Review {reconciliation.target.poNumber}
-              </Link>
-            )}
+                {reconciliation.count === 1 ? 'discrepancy' : 'discrepancies'}
+              </strong>{' '}
+              awaiting resolution
+              {reconciliation.affectedUnits > 0 && (
+                <>
+                  {' '}
+                  · {reconciliation.affectedUnits}{' '}
+                  {reconciliation.affectedUnits === 1 ? 'unit' : 'units'} missing or damaged
+                </>
+              )}
+            </p>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm recon-banner-action"
+              onClick={() => setFilter('disputed')}
+            >
+              Show disputed
+            </button>
           </section>
         )}
+
+        {loading && <TableSkeleton />}
 
         {!loading && !loadError && visibleShipments.length > 0 && (
           <div className="table-wrap">

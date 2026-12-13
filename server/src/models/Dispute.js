@@ -15,11 +15,9 @@ const ROLE_NAMES = ['procurement', 'warehouse', 'supplier', 'admin'];
 /** How a dispute was closed. Recorded once, on the RESOLVED chain event. */
 const RESOLUTION_OUTCOMES = [
   'credit_note',
-  'replacement_shipped',
-  'partial_refund',
+  'replacement',
   'write_off',
   'claim_rejected',
-  'settled',
 ];
 
 const nonNegativeInt = {
@@ -87,14 +85,18 @@ const disputeSchema = new mongoose.Schema(
       enum: [...RESOLUTION_OUTCOMES, null],
       default: null,
     },
-    /** Negotiated amount in integer minor units. Null when nothing was settled. */
-    resolvedAmountCents: {
+    /**
+     * Settled amount in whole currency units (0 when nothing was recovered).
+     * Null until the dispute is resolved.
+     */
+    resolutionAmount: {
       type: Number,
       default: null,
       min: 0,
       validate: {
-        validator: (value) => value === null || Number.isInteger(value),
-        message: 'resolvedAmountCents must be an integer',
+        validator: (value) =>
+          value === null || (Number.isFinite(value) && value >= 0),
+        message: 'resolutionAmount must be a finite number of 0 or more',
       },
     },
     resolvedAt: { type: Date, default: null },
@@ -105,6 +107,16 @@ const disputeSchema = new mongoose.Schema(
 
 disputeSchema.index({ shipment: 1, status: 1 });
 disputeSchema.index({ status: 1, createdAt: -1 });
+
+// The UI still asks for integer minor units; derive them so the resolved amount
+// is serialised once, from `resolutionAmount`, and cannot drift.
+disputeSchema.virtual('resolvedAmountCents').get(function resolvedAmountCents() {
+  return Number.isFinite(this.resolutionAmount)
+    ? Math.round(this.resolutionAmount * 100)
+    : null;
+});
+
+disputeSchema.set('toJSON', { virtuals: true });
 
 const Dispute = mongoose.models.Dispute || mongoose.model('Dispute', disputeSchema);
 

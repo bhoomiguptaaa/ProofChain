@@ -178,7 +178,8 @@ async function addDisputeComment(
  *   status: string,
  *   note?: string,
  *   resolutionOutcome?: string,
- *   resolvedAmountCents?: number | null,
+ *   resolutionAmount?: number,
+ *   resolvedAmountCents?: number,
  *   eventTimestamp?: Date | string,
  * }} input
  * @returns {Promise<object>} the updated dispute
@@ -186,7 +187,14 @@ async function addDisputeComment(
 async function updateDisputeStatus(
   actor,
   disputeId,
-  { status, note = '', resolutionOutcome, resolvedAmountCents, eventTimestamp }
+  {
+    status,
+    note = '',
+    resolutionOutcome,
+    resolutionAmount,
+    resolvedAmountCents,
+    eventTimestamp,
+  }
 ) {
   const { dispute, shipment } = await loadVisibleDispute(actor, disputeId);
 
@@ -201,14 +209,41 @@ async function updateDisputeStatus(
   }
 
   const previousStatus = dispute.status;
+
+  // `resolvedAmountCents` is a deprecated alias for `resolutionAmount`; the
+  // Zod schema already validated whichever one the client sent.
+  const settledAmount =
+    resolutionAmount !== undefined
+      ? resolutionAmount
+      : resolvedAmountCents !== undefined
+        ? resolvedAmountCents / 100
+        : undefined;
+
+  // Closing a dispute must say how it ended and how much was settled. The HTTP
+  // validator enforces this; this guard covers direct service callers such as
+  // the demo seeder.
+  if (status === 'resolved') {
+    if (!resolutionOutcome || settledAmount === undefined) {
+      throw new AppError('Request validation failed', 400, {
+        code: 'VALIDATION_ERROR',
+        details: {
+          ...(resolutionOutcome
+            ? {}
+            : { resolutionOutcome: 'resolutionOutcome is required when resolving a dispute' }),
+          ...(settledAmount === undefined
+            ? { resolutionAmount: 'resolutionAmount is required when resolving a dispute' }
+            : {}),
+        },
+      });
+    }
+  }
+
   dispute.status = status;
 
-  // Resolution detail is recorded once, on the closing transition. Omitting an
-  // outcome still settles the dispute so older clients keep working.
+  // Resolution detail is recorded once, on the closing transition.
   if (status === 'resolved') {
-    dispute.resolutionOutcome = resolutionOutcome || 'settled';
-    dispute.resolvedAmountCents =
-      resolvedAmountCents === undefined ? null : resolvedAmountCents;
+    dispute.resolutionOutcome = resolutionOutcome;
+    dispute.resolutionAmount = settledAmount;
     dispute.resolvedAt = eventTimestamp ? new Date(eventTimestamp) : new Date();
   }
 
@@ -227,7 +262,7 @@ async function updateDisputeStatus(
       ...(status === 'resolved'
         ? {
             resolutionOutcome: dispute.resolutionOutcome,
-            resolvedAmountCents: dispute.resolvedAmountCents,
+            resolutionAmount: dispute.resolutionAmount,
           }
         : {}),
     },

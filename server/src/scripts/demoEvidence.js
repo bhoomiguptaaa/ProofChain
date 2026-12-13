@@ -272,6 +272,101 @@ function encodePng(canvas) {
 }
 
 /**
+ * A warehouse intake tally sheet: header band, ruled count rows, a column of
+ * tally marks and a "counted / ordered" summary block. Same hard-edged
+ * rectangle style as the pallet photo, so it photographs like a clipboard page.
+ */
+function drawIntakeTallySheet(canvas, random) {
+  const { fillRect, strokeRect } = canvas;
+
+  // Clip-board paper: near-white with a fine grain.
+  for (let y = 0; y < HEIGHT; y += 1) {
+    for (let x = 0; x < WIDTH; x += 1) {
+      canvas.put(x, y, shade(PAPER, random, 4));
+    }
+  }
+
+  // Frame + header band, with a stencilled title and a "280 / 300" block.
+  strokeRect(10, 10, WIDTH - 20, HEIGHT - 20, [148, 163, 184], 3);
+  fillRect(14, 14, WIDTH - 28, 56, STEEL);
+  fillRect(36, 30, 236, 11, WHITE);
+  fillRect(36, 47, 132, 7, [226, 232, 240]);
+
+  fillRect(WIDTH - 200, 24, 160, 36, WHITE);
+  fillRect(WIDTH - 190, 34, 74, 14, INK);
+  fillRect(WIDTH - 108, 34, 26, 14, STEEL);
+  fillRect(WIDTH - 78, 34, 30, 14, INK);
+
+  // Header row of the tally table.
+  fillRect(34, 92, 420, 18, SLATE);
+  fillRect(34, 92, 150, 18, [148, 163, 184]);
+  fillRect(486, 92, 120, 18, [148, 163, 184]);
+
+  // Count rows: label bars + a tally column of five-stroke groups.
+  const rowTop = 126;
+  const rowHeight = 34;
+
+  for (let row = 0; row < 6; row += 1) {
+    const y = rowTop + row * rowHeight;
+
+    fillRect(42, y + 10, 120 + Math.floor(random() * 40), 7, INK);
+    fillRect(42, y + 22, 80 + Math.floor(random() * 50), 4, SLATE);
+
+    // Tally marks: groups of four uprights with a diagonal gate stroke.
+    const groups = row < 5 ? 7 : 4;
+
+    for (let group = 0; group < groups; group += 1) {
+      const gx = 190 + group * 52;
+
+      for (let stroke = 0; stroke < 4; stroke += 1) {
+        fillRect(gx + stroke * 8, y + 7, 3, 20, INK);
+      }
+
+      for (let step = 0; step < 22; step += 1) {
+        canvas.put(gx + 2 + step, y + 26 - step, DANGER);
+        canvas.put(gx + 3 + step, y + 26 - step, DANGER);
+      }
+    }
+
+    fillRect(494, y + 10, 44 + Math.floor(random() * 20), 7, TEAL);
+    fillRect(560, y + 10, 36, 7, STEEL);
+    fillRect(34, y + rowHeight - 2, WIDTH - 68, 1, SLATE);
+  }
+
+  // Summary block: counted (280) against ordered (300), flagged short.
+  fillRect(34, 356, 250, 56, WHITE);
+  strokeRect(34, 356, 250, 56, CARTON_EDGE, 2);
+  fillRect(48, 368, 96, 8, INK);
+  fillRect(48, 384, 150, 6, SLATE);
+
+  fillRect(304, 356, 302, 56, [254, 242, 242]);
+  strokeRect(304, 356, 302, 56, DANGER, 2);
+  fillRect(318, 368, 120, 8, DANGER);
+  fillRect(318, 384, 240, 6, [254, 202, 202]);
+  fillRect(318, 394, 180, 5, [254, 202, 202]);
+
+  // Signature strip along the bottom of the clipboard page.
+  fillRect(34, 414, 150, 6, SLATE);
+  fillRect(210, 412, 120, 10, [226, 232, 240]);
+  fillRect(360, 414, 90, 6, SLATE);
+  fillRect(480, 412, 126, 10, [226, 232, 240]);
+}
+
+/** Asserts a generated buffer really is a non-trivial PNG. */
+function assertPng(buffer, label) {
+  if (
+    buffer.length < MIN_BYTES ||
+    !buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
+  ) {
+    throw new Error(
+      `demoEvidence: ${label} is not a valid, non-trivial PNG image`
+    );
+  }
+
+  return buffer;
+}
+
+/**
  * A believable "damaged pallet in Bay 4" photo: packing slip, pallet, two
  * intact cartons and one crushed, hatched carton.
  *
@@ -283,16 +378,21 @@ function buildDamagedPalletPng() {
   drawPackingSlipPassport(canvas, mulberry32(0xc0ffee));
   drawPallet(canvas);
 
-  const buffer = encodePng(canvas);
-
-  if (
-    buffer.length < MIN_BYTES ||
-    !buffer.subarray(0, PNG_SIGNATURE.length).equals(PNG_SIGNATURE)
-  ) {
-    throw new Error('demoEvidence: generated PNG is not a valid, non-trivial image');
-  }
-
-  return buffer;
+  return assertPng(encodePng(canvas), 'buildDamagedPalletPng');
 }
 
-module.exports = { buildDamagedPalletPng, WIDTH, HEIGHT };
+/**
+ * A believable warehouse intake tally sheet, used as the second evidence file
+ * on the disputed PO so the receipt can be checked against a document.
+ *
+ * @returns {Buffer} PNG bytes (asserted to be a real PNG of at least 2 KB)
+ */
+function buildIntakeTallyPng() {
+  const canvas = createCanvas(WIDTH, HEIGHT);
+
+  drawIntakeTallySheet(canvas, mulberry32(0x5eed1e));
+
+  return assertPng(encodePng(canvas), 'buildIntakeTallyPng');
+}
+
+module.exports = { buildDamagedPalletPng, buildIntakeTallyPng, WIDTH, HEIGHT };

@@ -51,7 +51,8 @@ beforeAll(async () => {
     Evidence.init(),
   ]);
 
-  delete process.env.ENABLE_TAMPER_DEMO;
+  // The demo endpoints are off by default everywhere, including here.
+  process.env.ENABLE_TAMPER_DEMO = 'true';
 
   app = createApp(config);
 });
@@ -102,11 +103,12 @@ function send(client, method, url, body) {
 }
 
 async function seedActors() {
-  const [procurement, warehouse, supplierA, supplierB] = await Promise.all([
+  const [procurement, warehouse, supplierA, supplierB, admin] = await Promise.all([
     createUser({ name: 'Pat Procurement', email: 'procurement@example.com', role: 'procurement' }),
     createUser({ name: 'Wendy Warehouse', email: 'warehouse@example.com', role: 'warehouse' }),
     createUser({ name: 'Sam Supplier A', email: 'supplier-a@example.com', role: 'supplier' }),
     createUser({ name: 'Sasha Supplier B', email: 'supplier-b@example.com', role: 'supplier' }),
+    createUser({ name: 'Ada Admin', email: 'admin@example.com', role: 'admin' }),
   ]);
 
   return {
@@ -114,10 +116,12 @@ async function seedActors() {
     warehouse,
     supplierA,
     supplierB,
+    admin,
     procurementClient: await signIn(procurement.email),
     warehouseClient: await signIn(warehouse.email),
     supplierAClient: await signIn(supplierA.email),
     supplierBClient: await signIn(supplierB.email),
+    adminClient: await signIn(admin.email),
   };
 }
 
@@ -171,7 +175,7 @@ describe('dispute resolution outcome', () => {
       {
         status: 'resolved',
         resolutionOutcome: 'credit_note',
-        resolvedAmountCents: 40000,
+        resolutionAmount: 400,
         note: 'Credit note issued for the shortage.',
       }
     );
@@ -180,14 +184,14 @@ describe('dispute resolution outcome', () => {
     expect(res.body.dispute).toMatchObject({
       status: 'resolved',
       resolutionOutcome: 'credit_note',
-      resolvedAmountCents: 40000,
+      resolutionAmount: 400,
     });
     expect(Number.isNaN(Date.parse(res.body.dispute.resolvedAt))).toBe(false);
 
     // Stored, not just echoed back.
     const stored = await Dispute.findById(dispute._id);
     expect(stored.resolutionOutcome).toBe('credit_note');
-    expect(stored.resolvedAmountCents).toBe(40000);
+    expect(stored.resolutionAmount).toBe(400);
     expect(stored.resolvedAt instanceof Date).toBe(true);
 
     const events = await timeline(actors.warehouseClient, shipmentId);
@@ -197,7 +201,7 @@ describe('dispute resolution outcome', () => {
     expect(resolvedEvent.payload).toMatchObject({
       status: 'resolved',
       resolutionOutcome: 'credit_note',
-      resolvedAmountCents: 40000,
+      resolutionAmount: 400,
       note: 'Credit note issued for the shortage.',
     });
 
@@ -220,7 +224,57 @@ describe('dispute resolution outcome', () => {
     expect(report.headers['content-type']).toMatch(/^application\/pdf/);
   });
 
-  it('defaults the outcome to settled when only the status is supplied', async () => {
+  it('requires both an outcome and an amount when resolving', async () => {
+    const actors = await seedActors();
+    const { dispute } = await seedDisputedShipment(actors);
+
+    const missingBoth = await send(
+      actors.procurementClient,
+      'patch',
+      `/api/disputes/${dispute._id}/status`,
+      { status: 'resolved' }
+    );
+
+    expect(missingBoth.status).toBe(400);
+    expect(missingBoth.body.error.code).toBe('VALIDATION_ERROR');
+    expect(missingBoth.body.error.details).toMatchObject({
+      resolutionOutcome: 'resolutionOutcome is required when resolving a dispute',
+      resolutionAmount: 'resolutionAmount is required when resolving a dispute',
+    });
+
+    // The dispute is untouched: nothing was resolved.
+    const stored = await Dispute.findById(dispute._id);
+    expect(stored.status).toBe('open');
+    expect(stored.resolutionOutcome).toBeNull();
+    expect(stored.resolutionAmount).toBeNull();
+  });
+
+  it('rejects an unknown outcome and a negative amount', async () => {
+    const actors = await seedActors();
+    const { dispute } = await seedDisputedShipment(actors);
+
+    for (const body of [
+      { status: 'resolved', resolutionOutcome: 'store_credit', resolutionAmount: 10 },
+      { status: 'resolved', resolutionOutcome: 'settled', resolutionAmount: 10 },
+      { status: 'resolved', resolutionOutcome: 'write_off', resolutionAmount: -1 },
+      { status: 'resolved', resolutionOutcome: 'write_off' },
+    ]) {
+      const res = await send(
+        actors.procurementClient,
+        'patch',
+        `/api/disputes/${dispute._id}/status`,
+        body
+      );
+
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('VALIDATION_ERROR');
+    }
+
+    const stored = await Dispute.findById(dispute._id);
+    expect(stored.status).toBe('open');
+  });
+
+  it('accepts the deprecated resolvedAmountCents alias and converts it', async () => {
     const actors = await seedActors();
     const { dispute } = await seedDisputedShipment(actors);
 
@@ -228,37 +282,13 @@ describe('dispute resolution outcome', () => {
       actors.procurementClient,
       'patch',
       `/api/disputes/${dispute._id}/status`,
-      { status: 'resolved' }
+      { status: 'resolved', resolutionOutcome: 'replacement', resolvedAmountCents: 12550 }
     );
 
     expect(res.status).toBe(200);
-    expect(res.body.dispute.resolutionOutcome).toBe('settled');
-    expect(res.body.dispute.resolvedAmountCents).toBeNull();
-  });
-
-  it('rejects an unknown outcome and a negative amount', async () => {
-    const actors = await seedActors();
-    const { dispute } = await seedDisputedShipment(actors);
-
-    const badOutcome = await send(
-      actors.procurementClient,
-      'patch',
-      `/api/disputes/${dispute._id}/status`,
-      { status: 'resolved', resolutionOutcome: 'store_credit' }
-    );
-
-    expect(badOutcome.status).toBe(400);
-    expect(badOutcome.body.error.code).toBe('VALIDATION_ERROR');
-
-    const badAmount = await send(
-      actors.procurementClient,
-      'patch',
-      `/api/disputes/${dispute._id}/status`,
-      { status: 'resolved', resolvedAmountCents: -1 }
-    );
-
-    expect(badAmount.status).toBe(400);
-    expect(badAmount.body.error.code).toBe('VALIDATION_ERROR');
+    expect(res.body.dispute.resolutionAmount).toBe(125.5);
+    // The integer-cents shape the UI reads is derived, never stored separately.
+    expect(res.body.dispute.resolvedAmountCents).toBe(12550);
   });
 });
 
@@ -417,9 +447,9 @@ describe('demo tamper and restore', () => {
     const { shipmentId } = await seedDisputedShipment(actors);
 
     const tampered = await send(
-      actors.procurementClient,
+      actors.adminClient,
       'post',
-      `/api/shipments/${shipmentId}/demo-tamper`
+      `/api/shipments/${shipmentId}/tamper`
     );
 
     expect(tampered.status).toBe(200);
@@ -446,9 +476,9 @@ describe('demo tamper and restore', () => {
     expect(verify.body.signatureValid).toBe(true);
 
     const restored = await send(
-      actors.procurementClient,
+      actors.adminClient,
       'post',
-      `/api/shipments/${shipmentId}/demo-restore`
+      `/api/shipments/${shipmentId}/restore`
     );
 
     expect(restored.status).toBe(200);
@@ -473,9 +503,9 @@ describe('demo tamper and restore', () => {
     const { shipmentId } = await seedDisputedShipment(actors);
 
     const res = await send(
-      actors.procurementClient,
+      actors.adminClient,
       'post',
-      `/api/shipments/${shipmentId}/demo-tamper`,
+      `/api/shipments/${shipmentId}/tamper`,
       { seq: 2 }
     );
 
@@ -489,9 +519,9 @@ describe('demo tamper and restore', () => {
 
     // Restoring the only tampered event repairs the chain.
     await send(
-      actors.procurementClient,
+      actors.adminClient,
       'post',
-      `/api/shipments/${shipmentId}/demo-restore`
+      `/api/shipments/${shipmentId}/restore`
     ).expect(200);
 
     const verify = await actors.procurementClient.agent.get(
@@ -500,56 +530,72 @@ describe('demo tamper and restore', () => {
     expect(verify.body.valid).toBe(true);
   });
 
-  it('is refused to suppliers and to anonymous callers', async () => {
+  it('is refused to every non-admin role and to anonymous callers', async () => {
     const actors = await seedActors();
     const { shipmentId } = await seedDisputedShipment(actors);
 
-    const supplier = await send(
+    for (const client of [
+      actors.procurementClient,
+      actors.warehouseClient,
       actors.supplierAClient,
-      'post',
-      `/api/shipments/${shipmentId}/demo-tamper`
-    );
+    ]) {
+      for (const action of ['tamper', 'restore']) {
+        const res = await send(client, 'post', `/api/shipments/${shipmentId}/${action}`);
 
-    expect(supplier.status).toBe(403);
-    expect(supplier.body.error.code).toBe('FORBIDDEN');
+        expect(res.status).toBe(403);
+        expect(res.body.error.code).toBe('FORBIDDEN');
+      }
+    }
 
-    const anonymous = await request(app).post(
-      `/api/shipments/${shipmentId}/demo-tamper`
-    );
+    for (const action of ['tamper', 'restore']) {
+      const anonymous = await request(app).post(`/api/shipments/${shipmentId}/${action}`);
 
-    expect(anonymous.status).toBe(401);
-    expect(anonymous.body.error.code).toBe('UNAUTHORIZED');
+      expect(anonymous.status).toBe(401);
+      expect(anonymous.body.error.code).toBe('UNAUTHORIZED');
+    }
   });
 
-  it('returns DEMO_DISABLED in production unless explicitly enabled', async () => {
+  it('returns DEMO_DISABLED unless ENABLE_TAMPER_DEMO is exactly "true"', async () => {
     const actors = await seedActors();
     const { shipmentId } = await seedDisputedShipment(actors);
 
-    const productionApp = createApp({ ...config, NODE_ENV: 'production' });
-    const productionClient = await signIn(actors.procurement.email, productionApp);
-
-    const res = await send(
-      productionClient,
-      'post',
-      `/api/shipments/${shipmentId}/demo-tamper`
-    );
-
-    expect(res.status).toBe(403);
-    expect(res.body.error.code).toBe('DEMO_DISABLED');
-
-    process.env.ENABLE_TAMPER_DEMO = 'true';
+    delete process.env.ENABLE_TAMPER_DEMO;
 
     try {
-      const enabled = await send(
-        productionClient,
+      const disabled = await send(
+        actors.adminClient,
         'post',
-        `/api/shipments/${shipmentId}/demo-tamper`
+        `/api/shipments/${shipmentId}/tamper`
+      );
+
+      expect(disabled.status).toBe(403);
+      expect(disabled.body.error.code).toBe('DEMO_DISABLED');
+
+      // Non-production no longer implies enabled: production is not special.
+      const productionApp = createApp({ ...config, NODE_ENV: 'production' });
+      const productionAdmin = await signIn(actors.admin.email, productionApp);
+
+      const productionDisabled = await send(
+        productionAdmin,
+        'post',
+        `/api/shipments/${shipmentId}/tamper`
+      );
+
+      expect(productionDisabled.status).toBe(403);
+      expect(productionDisabled.body.error.code).toBe('DEMO_DISABLED');
+
+      process.env.ENABLE_TAMPER_DEMO = 'true';
+
+      const enabled = await send(
+        productionAdmin,
+        'post',
+        `/api/shipments/${shipmentId}/tamper`
       );
 
       expect(enabled.status).toBe(200);
       expect(enabled.body.verification.valid).toBe(false);
     } finally {
-      delete process.env.ENABLE_TAMPER_DEMO;
+      process.env.ENABLE_TAMPER_DEMO = 'true';
     }
   });
 
@@ -558,12 +604,33 @@ describe('demo tamper and restore', () => {
     const { shipmentId } = await seedDisputedShipment(actors);
 
     const res = await send(
-      actors.procurementClient,
+      actors.adminClient,
       'post',
-      `/api/shipments/${shipmentId}/demo-restore`
+      `/api/shipments/${shipmentId}/restore`
     );
 
     expect(res.status).toBe(409);
     expect(res.body.error.code).toBe('NOT_TAMPERED');
   });
+
+  it('keeps the legacy /demo-tamper and /demo-restore aliases working', async () => {
+    const actors = await seedActors();
+    const { shipmentId } = await seedDisputedShipment(actors);
+
+    const tampered = await send(
+      actors.adminClient,
+      'post',
+      `/api/shipments/${shipmentId}/demo-tamper`
+    );
+    expect(tampered.status).toBe(200);
+
+    const restored = await send(
+      actors.adminClient,
+      'post',
+      `/api/shipments/${shipmentId}/demo-restore`
+    );
+    expect(restored.status).toBe(200);
+    expect(restored.body.verification.valid).toBe(true);
+  });
 });
+

@@ -451,6 +451,106 @@ describe('RBAC and supplier scoping', () => {
   });
 });
 
+describe('GET /api/shipments list projection', () => {
+  it('returns the populated supplier object and supplierName next to the raw id', async () => {
+    const actors = await seedActors();
+
+    await send(
+      actors.procurementClient,
+      'post',
+      '/api/shipments',
+      poPayload(actors.supplierA._id, { poNumber: 'PO-LIST-1' })
+    ).expect(201);
+
+    const listed = await actors.procurementClient.agent.get('/api/shipments');
+    expect(listed.status).toBe(200);
+    expect(listed.body.shipments).toHaveLength(1);
+
+    const [shipment] = listed.body.shipments;
+
+    // `supplier` stays the raw id: existing consumers compare it to user._id.
+    expect(shipment.supplier).toBe(String(actors.supplierA._id));
+    expect(shipment.supplierId).toEqual({
+      _id: String(actors.supplierA._id),
+      name: 'Sam Supplier A',
+      email: 'supplier-a@example.com',
+    });
+    expect(shipment.supplierName).toBe('Sam Supplier A');
+  });
+});
+
+describe('GET /api/public/sample-proof', () => {
+  it('returns a working token and PO number without a session', async () => {
+    const actors = await seedActors();
+
+    const created = await send(
+      actors.procurementClient,
+      'post',
+      '/api/shipments',
+      poPayload(actors.supplierA._id, { poNumber: 'PO-2026-1001' })
+    );
+
+    const res = await request(app).get('/api/public/sample-proof');
+
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({
+      token: created.body.shipment.publicVerifyToken,
+      poNumber: 'PO-2026-1001',
+    });
+
+    // Whatever token it hands out must actually verify.
+    const verify = await request(app).get(`/api/verify/${res.body.token}`);
+    expect(verify.status).toBe(200);
+    expect(verify.body.valid).toBe(true);
+  });
+
+  it('prefers PO-2026-1003 over PO-2026-1001, then any other shipment', async () => {
+    const actors = await seedActors();
+
+    await send(
+      actors.procurementClient,
+      'post',
+      '/api/shipments',
+      poPayload(actors.supplierA._id, { poNumber: 'PO-2026-1001' })
+    ).expect(201);
+
+    const disputed = await send(
+      actors.procurementClient,
+      'post',
+      '/api/shipments',
+      poPayload(actors.supplierA._id, { poNumber: 'PO-2026-1003' })
+    ).expect(201);
+
+    const preferred = await request(app).get('/api/public/sample-proof');
+    expect(preferred.body).toEqual({
+      token: disputed.body.shipment.publicVerifyToken,
+      poNumber: 'PO-2026-1003',
+    });
+
+    await Shipment.deleteMany({ poNumber: { $in: ['PO-2026-1001', 'PO-2026-1003'] } });
+
+    const fallback = await send(
+      actors.procurementClient,
+      'post',
+      '/api/shipments',
+      poPayload(actors.supplierA._id, { poNumber: 'PO-2026-9999' })
+    ).expect(201);
+
+    const anyShipment = await request(app).get('/api/public/sample-proof');
+    expect(anyShipment.body).toEqual({
+      token: fallback.body.shipment.publicVerifyToken,
+      poNumber: 'PO-2026-9999',
+    });
+  });
+
+  it('returns 404 when no shipment has a verification token', async () => {
+    const res = await request(app).get('/api/public/sample-proof');
+
+    expect(res.status).toBe(404);
+    expect(res.body.error.code).toBe('SAMPLE_PROOF_NOT_FOUND');
+  });
+});
+
 describe('GET /api/shipments/:id/verify', () => {
   it('detects a tampered audit event', async () => {
     const actors = await seedActors();

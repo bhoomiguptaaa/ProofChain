@@ -118,18 +118,26 @@ function VerifyBanner({ result }) {
         First broken event: <strong>{result.firstBrokenSeq ?? 'unknown'}</strong> · Reason:{' '}
         <code>{result.reason || 'UNKNOWN'}</code>
       </p>
+      <p className="verify-explainer">
+        {result.signatureValid === false
+          ? 'Neither the stored head nor the event hashes match the original record.'
+          : result.firstBrokenSeq != null
+            ? `The signed head matches the original record; event #${result.firstBrokenSeq} no longer does.`
+            : 'The signed head no longer matches the recomputed chain.'}
+      </p>
       <SignatureStatus result={result} />
     </div>
   );
 }
 
-/** Sticky one-line verdict: valid, broken, or not yet checked. */
-function ChainStatus({ verification, eventCount }) {
+/** Sticky one-line verdict: valid, broken, verifying, or not yet checked. */
+function ChainStatus({ verification, verifying, eventCount }) {
   if (!verification) {
     return (
       <span className="chain-status chain-status--idle">
         <ShieldCheck aria-hidden="true" />
-        {eventCount} chained {eventCount === 1 ? 'event' : 'events'} · Unverified
+        {eventCount} chained {eventCount === 1 ? 'event' : 'events'} ·{' '}
+        {verifying ? 'Verifying…' : 'Unverified'}
       </span>
     );
   }
@@ -152,12 +160,12 @@ function ChainStatus({ verification, eventCount }) {
 }
 
 /**
- * Chronological audit log plus an on-demand integrity check. Verification is
- * deliberately manual: it is the moment a reader asks "is this still intact?".
+ * Chronological audit log plus an integrity check. The parent verifies on load
+ * so the badge starts from a verdict; the button re-runs it on demand.
  *
- * Admins and procurement users also get the demo controls, which corrupt and
- * repair one event server-side and immediately re-run the same verification, so
- * the banner flips red and back to green in front of the audience.
+ * Admins also get the demo controls, which corrupt and repair one event
+ * server-side and immediately re-run the same verification, so the banner
+ * flips red and back to green in front of the audience.
  */
 export default function ChainTimeline({
   events,
@@ -231,7 +239,11 @@ export default function ChainTimeline({
   return (
     <section className="card chain-card">
       <div className="chain-status-row">
-        <ChainStatus verification={verification} eventCount={events.length} />
+        <ChainStatus
+          verification={verification}
+          verifying={verifying}
+          eventCount={events.length}
+        />
       </div>
 
       <div className="section-heading-row">

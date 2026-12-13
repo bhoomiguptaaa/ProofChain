@@ -5,6 +5,7 @@ const bcrypt = require('bcryptjs');
 const User = require('../models/User');
 const Shipment = require('../models/Shipment');
 const Dispute = require('../models/Dispute');
+const Evidence = require('../models/Evidence');
 const {
   createShipment,
   receiveShipment,
@@ -17,7 +18,7 @@ const {
   verifyChain,
   verifyShipmentHeadSignature,
 } = require('../services/auditChain.service');
-const { buildDamagedPalletPng } = require('./demoEvidence');
+const { buildDamagedPalletPng, buildIntakeTallyPng } = require('./demoEvidence');
 
 const SALT_ROUNDS = 12;
 const DEMO_PASSWORD = 'DemoPassword123!';
@@ -62,8 +63,14 @@ const DEMO_USERS = [
 const EVIDENCE_CAPTION = 'Damaged pallet photo — Bay 4 receiving';
 const EVIDENCE_FILENAME = 'damaged-pallet-bay4.png';
 
+/** The second evidence pair: how the warehouse actually counted the delivery. */
+const TALLY_CAPTION = 'Warehouse intake tally sheet — 280 of 300 units counted';
+const TALLY_FILENAME = 'intake-tally-2026-1003.png';
+const DOCK_CAPTION = 'Dock B arrival pallet condition';
+const DOCK_FILENAME = 'dock-b-arrival-pallet.png';
+
 const SUPPLIER_RESPONSE =
-  'Apex Logistics confirms dispatch of 470 valves against this PO. Ten units were ' +
+  'Apex Logistics confirms dispatch of 500 valves against this PO. Ten units were ' +
   'damaged when two pallets were crushed in transit; a replacement claim has been ' +
   'filed with the carrier under reference APX-4471.';
 
@@ -96,6 +103,63 @@ async function backdate(model, id, when) {
     { _id: id },
     { $set: { createdAt: when, updatedAt: when } }
   );
+}
+
+/**
+ * Records the supplier's declared quantity if the shipment has none yet. Only
+ * reachable on a database seeded by an older version, where the claimed
+ * quantity was missing; it appends a real chain event, never an edit.
+ *
+ * @returns {Promise<object>} the (possibly updated) shipment
+ */
+async function ensureSupplierClaim(shipment, actor, declaredQty, when) {
+  const declared = shipment.items.some(
+    (item) => item.supplierDeclaredQty !== null && item.supplierDeclaredQty !== undefined
+  );
+
+  if (declared) {
+    return shipment;
+  }
+
+  return recordSupplierClaim(actor, shipment._id, {
+    items: [{ sku: shipment.items[0].sku, supplierDeclaredQty: declaredQty }],
+    eventTimestamp: when,
+  });
+}
+
+/**
+ * Uploads the demo evidence files to a shipment that has none. The bytes are
+ * generated PNGs written through the normal upload path, so they land in the
+ * uploads directory with a SHA-256 already committed to the audit chain.
+ *
+ * @param {object} shipment
+ * @param {{ id: unknown, role: string }} actor
+ * @param {{ buffer: Buffer, mimetype: string, originalname: string, caption: string }[]} files
+ * @param {Date} when
+ * @returns {Promise<boolean>} whether anything was uploaded
+ */
+async function ensureEvidence(shipment, actor, files, when) {
+  const existing = await Evidence.exists({ shipment: shipment._id });
+
+  if (existing) {
+    return false;
+  }
+
+  for (const file of files) {
+    await uploadEvidence(
+      actor,
+      shipment._id,
+      {
+        buffer: file.buffer,
+        mimetype: file.mimetype,
+        originalname: file.originalname,
+      },
+      file.caption,
+      { eventTimestamp: when }
+    );
+  }
+
+  return true;
 }
 
 /**
@@ -141,6 +205,7 @@ async function seedDemo() {
     role: byKey.warehouse.role,
   };
   const apexActor = { id: byKey.apex._id, role: 'supplier' };
+  const meridianActor = { id: byKey.meridian._id, role: 'supplier' };
 
   const shipments = [];
 
@@ -172,7 +237,7 @@ async function seedDemo() {
       });
 
       shipment = await recordSupplierClaim(apexActor, shipment._id, {
-        items: [{ sku: 'SKU-VALVE-01', supplierDeclaredQty: 470 }],
+        items: [{ sku: 'SKU-VALVE-01', supplierDeclaredQty: 500 }],
         eventTimestamp: claimed,
       });
 
@@ -209,7 +274,11 @@ async function seedDemo() {
       createdNow = true;
     }
 
+    // Older demo databases may predate the structured claim.
+    shipment = await ensureSupplierClaim(shipment, apexActor, 500, claimed);
+
     const dispute = await Dispute.findOne({ shipment: shipment._id }).lean();
+    const evidenceCount = await Evidence.countDocuments({ shipment: shipment._id });
 
     shipments.push({
       poNumber,
@@ -219,11 +288,11 @@ async function seedDemo() {
       publicVerifyToken: shipment.publicVerifyToken,
       disputeStatus: dispute ? dispute.status : null,
       resolutionOutcome: dispute ? dispute.resolutionOutcome : null,
-      resolvedAmountCents: dispute ? dispute.resolvedAmountCents : null,
+      resolutionAmount: dispute ? dispute.resolutionAmount : null,
       supplierDeclaredQty: shipment.items[0]
         ? shipment.items[0].supplierDeclaredQty
         : null,
-      hasEvidence: createdNow,
+      evidenceCount,
     });
   }
 
@@ -271,11 +340,11 @@ async function seedDemo() {
         ? 'open'
         : null,
       resolutionOutcome: null,
-      resolvedAmountCents: null,
+      resolutionAmount: null,
       supplierDeclaredQty: shipment.items[0]
         ? shipment.items[0].supplierDeclaredQty
         : null,
-      hasEvidence: false,
+      evidenceCount: await Evidence.countDocuments({ shipment: shipment._id }),
     });
   }
 
@@ -283,7 +352,9 @@ async function seedDemo() {
   {
     const poNumber = 'PO-2026-1003';
     const created = at(DAY + 4 * HOUR);
+    const claimed = at(DAY + 6 * HOUR);
     const received = at(6 * HOUR);
+    const evidenced = at(5 * HOUR);
 
     let shipment = await Shipment.findOne({ poNumber });
     let createdNow = false;
@@ -303,6 +374,13 @@ async function seedDemo() {
         eventTimestamp: created,
       });
 
+      // The supplier declares the full 300, the warehouse counts 280: that
+      // 20-unit gap is the conflict this PO demonstrates.
+      shipment = await recordSupplierClaim(meridianActor, shipment._id, {
+        items: [{ sku: 'SKU-MIX-03', supplierDeclaredQty: 300 }],
+        eventTimestamp: claimed,
+      });
+
       const receipt = await receiveShipment(warehouseActor, shipment._id, {
         items: [{ sku: 'SKU-MIX-03', receivedQty: 280, damagedQty: 5 }],
         note: 'Five cartons dented in transit; twenty units not on the pallet.',
@@ -319,6 +397,30 @@ async function seedDemo() {
       createdNow = true;
     }
 
+    // Older demo databases may predate the structured claim.
+    shipment = await ensureSupplierClaim(shipment, meridianActor, 300, claimed);
+
+    // Two generated PNGs on disk: the tally sheet and the dock-side photo.
+    await ensureEvidence(
+      shipment,
+      warehouseActor,
+      [
+        {
+          buffer: buildIntakeTallyPng(),
+          mimetype: 'image/png',
+          originalname: TALLY_FILENAME,
+          caption: TALLY_CAPTION,
+        },
+        {
+          buffer: buildDamagedPalletPng(),
+          mimetype: 'image/png',
+          originalname: DOCK_FILENAME,
+          caption: DOCK_CAPTION,
+        },
+      ],
+      evidenced
+    );
+
     const dispute = await Dispute.findOne({ shipment: shipment._id }).lean();
 
     shipments.push({
@@ -329,11 +431,11 @@ async function seedDemo() {
       publicVerifyToken: shipment.publicVerifyToken,
       disputeStatus: dispute ? dispute.status : null,
       resolutionOutcome: dispute ? dispute.resolutionOutcome : null,
-      resolvedAmountCents: dispute ? dispute.resolvedAmountCents : null,
+      resolutionAmount: dispute ? dispute.resolutionAmount : null,
       supplierDeclaredQty: shipment.items[0]
         ? shipment.items[0].supplierDeclaredQty
         : null,
-      hasEvidence: false,
+      evidenceCount: await Evidence.countDocuments({ shipment: shipment._id }),
     });
   }
 
@@ -377,7 +479,7 @@ async function seedDemo() {
           status: 'resolved',
           note: 'Supplier issued a credit note for the five undelivered sensors.',
           resolutionOutcome: 'credit_note',
-          resolvedAmountCents: 10000,
+          resolutionAmount: 100,
           eventTimestamp: resolved,
         });
       }
@@ -397,11 +499,11 @@ async function seedDemo() {
       publicVerifyToken: shipment.publicVerifyToken,
       disputeStatus: dispute ? dispute.status : null,
       resolutionOutcome: dispute ? dispute.resolutionOutcome : null,
-      resolvedAmountCents: dispute ? dispute.resolvedAmountCents : null,
+      resolutionAmount: dispute ? dispute.resolutionAmount : null,
       supplierDeclaredQty: shipment.items[0]
         ? shipment.items[0].supplierDeclaredQty
         : null,
-      hasEvidence: false,
+      evidenceCount: await Evidence.countDocuments({ shipment: shipment._id }),
     });
   }
 
@@ -440,11 +542,11 @@ async function seedDemo() {
       publicVerifyToken: shipment.publicVerifyToken,
       disputeStatus: null,
       resolutionOutcome: null,
-      resolvedAmountCents: null,
+      resolutionAmount: null,
       supplierDeclaredQty: shipment.items[0]
         ? shipment.items[0].supplierDeclaredQty
         : null,
-      hasEvidence: false,
+      evidenceCount: await Evidence.countDocuments({ shipment: shipment._id }),
     });
   }
 
@@ -476,10 +578,14 @@ async function seedDemo() {
     );
   }
 
-  return { accounts, shipments, verification, evidenceCaption: EVIDENCE_CAPTION };
+  return { accounts, shipments, verification };
 }
 
 function printSummary(summary) {
+  const evidenceTotal = summary.shipments.reduce(
+    (total, shipment) => total + (shipment.evidenceCount || 0),
+    0
+  );
   console.log('[seed] Demo data ready (idempotent - re-running changes nothing).');
   console.log('');
   console.log('[seed] Demo accounts');
@@ -505,7 +611,7 @@ function printSummary(summary) {
     const state = shipment.created ? 'created' : 'already existed';
     const dispute = shipment.disputeStatus ? `, dispute=${shipment.disputeStatus}` : '';
     const resolution = shipment.resolutionOutcome
-      ? `, ${shipment.resolutionOutcome} ${money(shipment.resolvedAmountCents || 0)}`
+      ? `, ${shipment.resolutionOutcome} $${Number(shipment.resolutionAmount || 0).toFixed(2)}`
       : '';
 
     console.log(
@@ -527,14 +633,21 @@ function printSummary(summary) {
   }
 
   const disputed = summary.shipments.find((shipment) => shipment.disputeStatus);
-  const evidenceShipment = summary.shipments.find((shipment) => shipment.hasEvidence);
 
   console.log('');
-  console.log(`[seed] Evidence: "${summary.evidenceCaption}" (${EVIDENCE_FILENAME})`);
+  console.log(`[seed] Evidence: ${evidenceTotal} file(s) in the uploads directory`);
 
-  if (evidenceShipment) {
-    console.log(`[seed]   attached to ${evidenceShipment.poNumber}`);
+  for (const shipment of summary.shipments) {
+    if (shipment.evidenceCount > 0) {
+      console.log(
+        `[seed]   ${shipment.poNumber}: ${shipment.evidenceCount} file(s)`
+      );
+    }
   }
+
+  console.log(`[seed]   ${EVIDENCE_FILENAME} - ${EVIDENCE_CAPTION}`);
+  console.log(`[seed]   ${TALLY_FILENAME} - ${TALLY_CAPTION}`);
+  console.log(`[seed]   ${DOCK_FILENAME} - ${DOCK_CAPTION}`);
 
   if (disputed) {
     console.log(

@@ -163,6 +163,34 @@ async function createShipment(actor, { poNumber, supplierId, items, eventTimesta
 }
 
 /**
+ * List representation of a shipment. `supplier` stays the raw id because
+ * existing consumers compare it against the signed-in user's id; the populated
+ * identity is exposed separately as `supplierId` (an object) and
+ * `supplierName`, so list and chart consumers never have to join client-side.
+ *
+ * @param {object} shipment a shipment document with `supplier` populated
+ * @returns {object}
+ */
+function serializeListShipment(shipment) {
+  const doc = shipment.toObject ? shipment.toObject() : { ...shipment };
+  const supplier =
+    doc.supplier && doc.supplier._id ? doc.supplier : null;
+
+  return {
+    ...doc,
+    supplier: supplier ? String(supplier._id) : doc.supplier || null,
+    supplierId: supplier
+      ? {
+          _id: String(supplier._id),
+          name: supplier.name || null,
+          email: supplier.email || null,
+        }
+      : null,
+    supplierName: (supplier && supplier.name) || null,
+  };
+}
+
+/**
  * Role-scoped listing: suppliers only ever see their own POs.
  *
  * @param {{ id: string, role: string }} actor
@@ -191,7 +219,49 @@ async function listShipments(actor, filters = {}) {
     query.poNumber = new RegExp(escapeRegex(filters.poNumber.trim()), 'i');
   }
 
-  return Shipment.find(query).sort({ createdAt: -1 }).limit(200);
+  const shipments = await Shipment.find(query)
+    .populate({ path: 'supplier', select: 'name email' })
+    .sort({ createdAt: -1 })
+    .limit(200);
+
+  return shipments.map(serializeListShipment);
+}
+
+/**
+ * A public sample proof for the landing page: the token and PO number of a
+ * seeded shipment, so a visitor can try the verifier without hunting for a
+ * token. Deliberately returns nothing else.
+ *
+ * Prefers PO-2026-1003 (open dispute), then PO-2026-1001, then any shipment
+ * that has a verify token.
+ *
+ * @returns {Promise<{ token: string, poNumber: string }>}
+ */
+async function getSampleProof() {
+  const hasToken = { publicVerifyToken: { $nin: [null, ''] } };
+
+  for (const poNumber of ['PO-2026-1003', 'PO-2026-1001']) {
+    const preferred = await Shipment.findOne({ ...hasToken, poNumber })
+      .select('poNumber publicVerifyToken')
+      .lean();
+
+    if (preferred) {
+      return { token: preferred.publicVerifyToken, poNumber: preferred.poNumber };
+    }
+  }
+
+  const fallback = await Shipment.findOne(hasToken)
+    .sort({ createdAt: -1 })
+    .select('poNumber publicVerifyToken')
+    .lean();
+
+  if (!fallback) {
+    throw new AppError('No sample proof is available', 404, {
+      code: 'SAMPLE_PROOF_NOT_FOUND',
+    });
+  }
+
+  return { token: fallback.publicVerifyToken, poNumber: fallback.poNumber };
 }
 
 /**
@@ -668,6 +738,7 @@ async function recordSupplierClaim(
 module.exports = {
   createShipment,
   listShipments,
+  getSampleProof,
   getShipmentById,
   receiveShipment,
   recordSupplierClaim,

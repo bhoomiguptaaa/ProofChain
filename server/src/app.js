@@ -15,6 +15,7 @@ const {
   createEvidenceRouter,
 } = require('./routes/evidence.routes');
 const { createVerifyRouter } = require('./routes/verify.routes');
+const { createPublicRouter } = require('./routes/public.routes');
 const { createDisputeRouter } = require('./routes/dispute.routes');
 const { createUserRouter } = require('./routes/user.routes');
 const { setSignatureSecret } = require('./services/auditChain.service');
@@ -91,6 +92,8 @@ function createApp(config) {
   app.use('/api/disputes', createDisputeRouter(config));
   app.use('/api/users', createUserRouter(config));
   app.use('/api/verify', createVerifyRouter(config));
+  // Read-only and anonymous by design: no session, no CSRF token.
+  app.use('/api/public', createPublicRouter());
 
   app.use(notFoundHandler);
   app.use(errorHandler);

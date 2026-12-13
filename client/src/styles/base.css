@@ -1370,6 +1370,14 @@ a:hover {
   background: var(--color-danger-bg);
 }
 
+/* Names the exact record that changed, so a red banner is diagnosable. */
+.verify-explainer {
+  max-width: none;
+  margin: var(--space-2) 0 0;
+  font-size: 0.88rem;
+  color: var(--color-text-muted);
+}
+
 .verify-meta {
   display: grid;
   gap: var(--space-3);
@@ -1650,14 +1658,21 @@ a:hover {
 
 /* Dispute room */
 
+/* Full-width callout between the stepper and the stats row: it needs its own
+   vertical breathing room instead of hugging both neighbours. */
 .dispute-summary {
-  margin: 0;
-  padding: var(--space-3);
-  border-radius: var(--radius-sm);
+  box-sizing: border-box;
+  width: 100%;
+  max-width: none;
+  margin: 1.25rem 0;
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
   background: var(--color-warning-bg);
   border: 1px solid var(--color-warning-border);
+  border-left: 4px solid var(--color-warning);
   color: var(--color-warning-strong);
   font-size: 0.92rem;
+  line-height: 1.5;
 }
 
 .dispute-facts {
@@ -1733,6 +1748,7 @@ a:hover {
 
 .dispute-readonly {
   width: 100%;
+  max-width: none;
   box-sizing: border-box;
   margin-top: var(--space-4);
 }
@@ -1745,71 +1761,48 @@ a:hover {
 
 /* ProofChain: reconciliation banner -------------------------------------- */
 
+/* One compact row: the numbers it used to repeat already live in the KPI
+   cards above, so the banner only states the count and offers a shortcut. */
 .recon-banner {
-  display: grid;
-  gap: var(--space-4);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
   margin: 0 0 var(--space-4);
-  padding: var(--space-4) var(--space-5);
+  padding: var(--space-3) var(--space-4);
   background: var(--color-warning-bg);
   border: 1px solid var(--color-warning-border);
   border-left: 4px solid var(--color-warning);
   border-radius: var(--radius-lg);
 }
 
-.recon-main {
+.recon-banner-icon {
   display: grid;
-  gap: 0.3rem;
-}
-
-.recon-title {
-  margin: 0;
-  font-size: 1.05rem;
-  line-height: 1.35;
+  place-items: center;
+  flex-shrink: 0;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--color-surface);
   color: var(--color-warning-strong);
 }
 
-.recon-text {
+.recon-banner-icon svg {
+  width: 16px;
+  height: 16px;
+}
+
+.recon-banner-text {
+  flex: 1 1 240px;
+  max-width: none;
   margin: 0;
   font-size: 0.92rem;
-  color: var(--color-text-muted);
-}
-
-.recon-stats {
-  display: grid;
-  gap: var(--space-3);
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  margin: 0;
-}
-
-.recon-stats dt {
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
   color: var(--color-warning-strong);
 }
 
-.recon-stats dd {
-  margin: 0.2rem 0 0;
-  font-size: 1.15rem;
-  font-weight: 700;
-  color: var(--color-navy);
-  font-variant-numeric: tabular-nums;
-}
-
-.recon-action {
-  justify-self: start;
-}
-
-@media (min-width: 900px) {
-  .recon-banner {
-    grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
-    align-items: center;
-  }
-
-  .recon-action {
-    grid-column: 1 / -1;
-  }
+.recon-banner-action {
+  flex-shrink: 0;
+  margin-left: auto;
 }
 
 /* ProofChain: demo tamper controls --------------------------------------- */
@@ -2353,6 +2346,91 @@ a:hover {
   color: var(--color-text-muted);
 }
 
+/* ProofChain: loading skeletons ---------------------------------------- */
+
+/* A moving gradient reads as "working" without a spinner jumping the layout. */
+.skeleton {
+  display: block;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(
+    90deg,
+    var(--color-surface-sunken) 25%,
+    var(--color-surface-muted) 37%,
+    var(--color-surface-sunken) 63%
+  );
+  background-size: 400% 100%;
+  animation: skeleton-shimmer 1.4s ease-in-out infinite;
+}
+
+.skeleton-line {
+  height: 0.7rem;
+}
+
+.skeleton-line--xs {
+  width: 38%;
+}
+
+.skeleton-line--sm {
+  width: 55%;
+}
+
+.skeleton-line--md {
+  width: 70%;
+}
+
+.skeleton-value {
+  width: 48%;
+  height: 1.5rem;
+}
+
+.skeleton-card {
+  gap: 0.55rem;
+}
+
+.skeleton-track {
+  display: block;
+  height: 10px;
+  border-radius: var(--radius-pill);
+}
+
+.skeleton-table .skeleton-line {
+  height: 0.6rem;
+}
+
+.skeleton-chart-title {
+  width: 11rem;
+  max-width: 100%;
+}
+
+.skeleton-chart-sub {
+  width: 9rem;
+  max-width: 100%;
+}
+
+.skeleton-chart-value {
+  width: 4rem;
+}
+
+@keyframes skeleton-shimmer {
+  from {
+    background-position: 100% 50%;
+  }
+
+  to {
+    background-position: -100% 50%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .skeleton {
+    animation: none;
+  }
+}
+
+.cold-start {
+  margin-bottom: var(--space-4);
+}
+
 /* ProofChain: table tools ------------------------------------------------ */
 
 .table-tools {
@@ -2616,6 +2694,38 @@ a:hover {
 .recon-metric-unit {
   font-size: 0.78rem;
   color: var(--color-text-subtle);
+}
+
+/* A declaration that disagrees with the count is the whole point of the
+   three-way check, so both sides turn red rather than one neutral number. */
+.recon-metric--mismatch {
+  background: var(--color-danger-bg);
+  border-color: var(--color-danger);
+  box-shadow: inset 0 0 0 1px var(--color-danger);
+}
+
+.recon-metric--mismatch .recon-metric-label {
+  color: var(--color-danger-strong);
+}
+
+.recon-mismatch-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  justify-self: start;
+  margin-top: 0.35rem;
+  padding: 0.2rem 0.5rem;
+  border-radius: var(--radius-pill);
+  background: var(--color-danger);
+  color: #ffffff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.recon-mismatch-badge svg {
+  width: 13px;
+  height: 13px;
 }
 
 .recon-arrow {
@@ -3072,6 +3182,7 @@ a:hover {
   display: flex;
   align-items: center;
   gap: var(--space-2);
+  max-width: none;
   margin: var(--space-3) 0 0;
   padding: 0.5rem 0.75rem;
   background: var(--color-danger-bg);
@@ -3185,4 +3296,88 @@ a:hover {
 
 .evidence-download {
   justify-self: start;
+}
+
+/* ProofChain: drag-and-drop uploader ------------------------------------- */
+
+.evidence-form .form-grid.two-col {
+  align-items: start;
+}
+
+.dropzone {
+  display: grid;
+  gap: 0.45rem;
+  justify-items: center;
+  padding: var(--space-5) var(--space-4);
+  border: 2px dashed var(--color-border-strong);
+  border-radius: var(--radius-md);
+  background: var(--color-surface-muted);
+  color: var(--color-text-muted);
+  text-align: center;
+  cursor: pointer;
+  transition:
+    border-color var(--transition-fast),
+    background var(--transition-fast),
+    box-shadow var(--transition-fast);
+}
+
+.dropzone:hover,
+.dropzone:focus-visible {
+  border-color: var(--color-primary);
+  background: var(--color-primary-wash);
+}
+
+.dropzone:focus-visible {
+  outline: 2px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+/* Drag-over is a distinct state: the whole zone lights up so the target is
+   unmistakable while the pointer is still holding the file. */
+.dropzone.is-dragover {
+  border-color: var(--color-primary);
+  border-style: solid;
+  background: var(--color-primary-soft);
+  box-shadow: var(--shadow-md);
+}
+
+.dropzone.has-file {
+  border-style: solid;
+  border-color: var(--color-primary-soft);
+  background: var(--color-surface);
+}
+
+.dropzone-icon,
+.dropzone-preview,
+.dropzone-title,
+.dropzone-hint {
+  pointer-events: none;
+}
+
+.dropzone-icon {
+  width: 30px;
+  height: 30px;
+  color: var(--color-primary);
+}
+
+.dropzone-preview {
+  max-width: 100%;
+  max-height: 160px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  object-fit: contain;
+}
+
+.dropzone-title {
+  margin: 0;
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--color-navy);
+  overflow-wrap: anywhere;
+}
+
+.dropzone-hint {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--color-text-subtle);
 }

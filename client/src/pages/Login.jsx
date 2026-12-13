@@ -6,7 +6,7 @@ import { useAuth } from '../app/AuthContext';
 
 const DEMO_PASSWORD = 'DemoPassword123!';
 
-/** The four seeded accounts; the seeder documents the same password. */
+/** The four demo accounts; they all share DEMO_PASSWORD. */
 const DEMO_ROLES = [
   {
     label: 'Procurement',
@@ -197,14 +197,15 @@ export default function Login() {
               })}
             </div>
 
-            <p className="demo-login-note">
-              Accounts and sample shipments come from the demo seeder
-              (<code>server/src/scripts/seedDemo.js</code>).
-            </p>
           </section>
 
           <p className="auth-meta">
             New to ProofChain? <Link to="/register">Create an account</Link>
+          </p>
+
+          <p className="auth-meta">
+            Just checking a delivery?{' '}
+            <Link to="/verify">Verify a proof without logging in</Link>
           </p>
         </div>
       </div>

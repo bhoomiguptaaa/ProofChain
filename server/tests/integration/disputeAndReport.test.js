@@ -219,11 +219,20 @@ describe('dispute lifecycle', () => {
       actors.procurementClient,
       'patch',
       `/api/disputes/${dispute._id}/status`,
-      { status: 'resolved', note: 'Credit issued to procurement.' }
+      {
+        status: 'resolved',
+        note: 'Credit issued to procurement.',
+        resolutionOutcome: 'credit_note',
+        resolutionAmount: 500,
+      }
     );
 
     expect(resolved.status).toBe(200);
     expect(resolved.body.dispute.status).toBe('resolved');
+    expect(resolved.body.dispute).toMatchObject({
+      resolutionOutcome: 'credit_note',
+      resolutionAmount: 500,
+    });
 
     const shipmentAfter = await actors.procurementClient.agent.get(
       `/api/shipments/${shipmentId}`
@@ -262,6 +271,8 @@ describe('dispute lifecycle', () => {
 
     await send(actors.procurementClient, 'patch', `/api/disputes/${dispute._id}/status`, {
       status: 'resolved',
+      resolutionOutcome: 'write_off',
+      resolutionAmount: 0,
     }).expect(200);
 
     const open = await actors.procurementClient.agent.get('/api/disputes?status=open');

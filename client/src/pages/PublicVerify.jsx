@@ -1,8 +1,15 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
-import { BadgeCheck, CircleCheck, KeyRound, Search, ShieldCheck } from 'lucide-react';
+import {
+  BadgeCheck,
+  CircleCheck,
+  KeyRound,
+  Search,
+  ShieldCheck,
+  Sparkles,
+} from 'lucide-react';
 
-import { verifyPublicToken } from '../api/verify';
+import { getSampleProof, verifyPublicToken } from '../api/verify';
 import { truncateHash } from '../components/shipment/helpers';
 
 const STATUS_LABELS = {
@@ -21,8 +28,16 @@ export default function PublicVerify() {
   const [phase, setPhase] = useState('idle'); // idle | loading | result | notfound | error
   const [result, setResult] = useState(null);
   const [error, setError] = useState(null);
+  const [sampleLoading, setSampleLoading] = useState(false);
+  const [sampleError, setSampleError] = useState(null);
+
+  // The last token we actually verified. It keeps the URL-sync effect from
+  // firing a second, identical request right after the sample button runs it.
+  const lastVerified = useRef(null);
 
   const runVerify = useCallback(async (value) => {
+    lastVerified.current = value;
+    setSampleError(null);
     setPhase('loading');
     setResult(null);
     setError(null);
@@ -52,6 +67,10 @@ export default function PublicVerify() {
       return;
     }
 
+    if (lastVerified.current === trimmed) {
+      return;
+    }
+
     setToken(trimmed);
     runVerify(trimmed);
   }, [tokenParam, runVerify]);
@@ -72,6 +91,28 @@ export default function PublicVerify() {
 
     // Put the token in the URL so the proof is shareable.
     navigate(`/verify/${encodeURIComponent(trimmed)}`);
+  }
+
+  /** Fetches a demo token, fills the field and verifies it straight away. */
+  async function handleSampleProof() {
+    setSampleError(null);
+    setSampleLoading(true);
+
+    try {
+      const sample = await getSampleProof();
+
+      setToken(sample.token);
+
+      if (sample.token !== tokenParam) {
+        navigate(`/verify/${encodeURIComponent(sample.token)}`, { replace: true });
+      }
+
+      await runVerify(sample.token);
+    } catch (failure) {
+      setSampleError(failure);
+    } finally {
+      setSampleLoading(false);
+    }
   }
 
   const statusLabel = result
@@ -121,10 +162,15 @@ export default function PublicVerify() {
               spellCheck="false"
             />
             <p className="field-hint">
-              32–64 lowercase hexadecimal characters, printed by the demo seeder or shown to
-              the shipment's participants.
+              32–64 lowercase hexadecimal characters, shown to the shipment's participants.
             </p>
           </div>
+
+          {sampleError && (
+            <div className="alert alert-error" role="alert">
+              Could not load a sample proof: {sampleError.message || 'unknown error'}
+            </div>
+          )}
 
           <div className="form-actions">
             <button
@@ -134,6 +180,16 @@ export default function PublicVerify() {
               aria-busy={phase === 'loading'}
             >
               {phase === 'loading' ? 'Verifying…' : 'Verify integrity'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={handleSampleProof}
+              disabled={sampleLoading || phase === 'loading'}
+              aria-busy={sampleLoading}
+            >
+              <Sparkles aria-hidden="true" />
+              {sampleLoading ? 'Loading sample…' : 'Try a sample proof'}
             </button>
           </div>
         </form>
@@ -166,8 +222,8 @@ export default function PublicVerify() {
             <ol className="sample-steps">
               <li>
                 <KeyRound aria-hidden="true" />
-                Get the 32-hex token from a shipment's proof link or from the demo seeder
-                output.
+                Get the 32-hex token from a shipment's proof link or from a ProofChain
+                receipt.
               </li>
               <li>
                 <Search aria-hidden="true" />
@@ -180,12 +236,6 @@ export default function PublicVerify() {
                 broken event and the reason.
               </li>
             </ol>
-
-            <p className="card-text">
-              The demo seeder prints a live token for PO-2026-1001. From{' '}
-              <code>server/</code> run <code>node src/scripts/seedDemo.js</code>, then paste
-              the token it reports above.
-            </p>
           </section>
         )}
 

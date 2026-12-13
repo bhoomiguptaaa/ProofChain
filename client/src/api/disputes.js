@@ -22,7 +22,7 @@ export async function addDisputeComment(id, message) {
  */
 export async function updateDisputeStatus(
   id,
-  { status, note, resolutionOutcome, resolvedAmountCents } = {}
+  { status, note, resolutionOutcome, resolutionAmount, resolvedAmountCents } = {}
 ) {
   const payload = { status };
 
@@ -34,7 +34,9 @@ export async function updateDisputeStatus(
     payload.resolutionOutcome = resolutionOutcome;
   }
 
-  if (resolvedAmountCents !== undefined) {
+  if (resolutionAmount !== undefined) {
+    payload.resolutionAmount = resolutionAmount;
+  } else if (resolvedAmountCents !== undefined) {
     payload.resolvedAmountCents = resolvedAmountCents;
   }
 

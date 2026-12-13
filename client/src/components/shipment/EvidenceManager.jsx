@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { Download, FileText } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import { Download, FileText, UploadCloud } from 'lucide-react';
 
 import { getEvidenceDownloadUrl, uploadEvidence } from '../../api/evidence';
 import CopyButton from './CopyButton';
@@ -18,10 +18,63 @@ const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 export default function EvidenceManager({ shipmentId, evidence, onUploaded }) {
   const fileInput = useRef(null);
   const [file, setFile] = useState(null);
+  // Local object URL so an image can be checked before it is uploaded.
+  const [previewUrl, setPreviewUrl] = useState(null);
+  const [dragActive, setDragActive] = useState(false);
   const [caption, setCaption] = useState('');
   const [error, setError] = useState(null);
   const [success, setSuccess] = useState(null);
   const [uploading, setUploading] = useState(false);
+
+  // Object URLs leak until revoked, so every replacement frees the old one.
+  useEffect(
+    () => () => {
+      if (previewUrl) {
+        URL.revokeObjectURL(previewUrl);
+      }
+    },
+    [previewUrl]
+  );
+
+  /** Selects a file from the picker or a drop, previewing images locally. */
+  function selectFile(next) {
+    setSuccess(null);
+    setError(null);
+    setFile(next || null);
+    setPreviewUrl(next && IMAGE_TYPES.has(next.type) ? URL.createObjectURL(next) : null);
+  }
+
+  function handleDrop(event) {
+    event.preventDefault();
+    setDragActive(false);
+
+    const dropped = event.dataTransfer && event.dataTransfer.files;
+
+    if (dropped && dropped.length > 0) {
+      selectFile(dropped[0]);
+    }
+  }
+
+  function handleDragOver(event) {
+    event.preventDefault();
+    setDragActive(true);
+  }
+
+  function handleDragLeave(event) {
+    event.preventDefault();
+
+    if (event.currentTarget.contains(event.relatedTarget)) {
+      return;
+    }
+
+    setDragActive(false);
+  }
+
+  function openPicker() {
+    if (fileInput.current) {
+      fileInput.current.click();
+    }
+  }
 
   async function handleSubmit(event) {
     event.preventDefault();
@@ -39,6 +92,7 @@ export default function EvidenceManager({ shipmentId, evidence, onUploaded }) {
       const uploaded = await uploadEvidence(shipmentId, file, caption.trim());
       setSuccess(`Uploaded ${uploaded.originalName}.`);
       setFile(null);
+      setPreviewUrl(null);
       setCaption('');
 
       if (fileInput.current) {
@@ -136,22 +190,64 @@ export default function EvidenceManager({ shipmentId, evidence, onUploaded }) {
 
         <div className="form-grid two-col">
           <div className="field">
-            <label className="field-label" htmlFor="evidence-file">
+            <span className="field-label" id="evidence-file-label">
               File
-            </label>
+            </span>
+
+            {/* The native input stays hidden but focusable order-wise: the
+                zone forwards clicks and keyboard activation to it. */}
             <input
               ref={fileInput}
               id="evidence-file"
-              className="field-input"
+              className="visually-hidden"
               type="file"
               accept={ACCEPT}
-              onChange={(event) => {
-                setFile(event.target.files && event.target.files[0]);
-                setSuccess(null);
-                setError(null);
-              }}
+              tabIndex="-1"
+              aria-hidden="true"
+              onChange={(event) => selectFile(event.target.files && event.target.files[0])}
             />
-            <p className="field-hint">JPG, PNG, WebP or PDF, up to 5 MB.</p>
+
+            <div
+              className={`dropzone ${dragActive ? 'is-dragover' : ''} ${
+                file ? 'has-file' : ''
+              }`}
+              role="button"
+              tabIndex={0}
+              aria-labelledby="evidence-file-label"
+              onClick={openPicker}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter' || event.key === ' ') {
+                  event.preventDefault();
+                  openPicker();
+                }
+              }}
+              onDragOver={handleDragOver}
+              onDragEnter={handleDragOver}
+              onDragLeave={handleDragLeave}
+              onDrop={handleDrop}
+            >
+              {previewUrl ? (
+                <img className="dropzone-preview" src={previewUrl} alt={file.name} />
+              ) : file ? (
+                <FileText className="dropzone-icon" aria-hidden="true" />
+              ) : (
+                <UploadCloud className="dropzone-icon" aria-hidden="true" />
+              )}
+
+              <p className="dropzone-title">
+                {file
+                  ? file.name
+                  : dragActive
+                    ? 'Drop the file to attach it'
+                    : 'Drag and drop a file, or click to browse'}
+              </p>
+
+              <p className="dropzone-hint">
+                {file
+                  ? `${formatBytes(file.size)} · click to choose a different file`
+                  : 'JPG, PNG, WebP or PDF, up to 5 MB'}
+              </p>
+            </div>
           </div>
 
           <div className="field">

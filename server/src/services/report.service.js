@@ -51,12 +51,29 @@ function formatBytes(bytes) {
   return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${bytes} B`;
 }
 
-function formatMoney(cents) {
-  if (!Number.isFinite(cents)) {
+/** Human labels for the four resolution outcomes recorded on RESOLVED. */
+const RESOLUTION_OUTCOME_LABELS = {
+  credit_note: 'Credit Note',
+  replacement: 'Replacement',
+  write_off: 'Write-off',
+  claim_rejected: 'Claim Rejected',
+};
+
+function formatOutcome(value) {
+  if (!value) {
     return '-';
   }
 
-  return `$${(cents / 100).toFixed(2)}`;
+  return RESOLUTION_OUTCOME_LABELS[value] || String(value);
+}
+
+/** `resolutionAmount` is in whole currency units, unlike the cent fields. */
+function formatResolutionAmount(amount) {
+  if (!Number.isFinite(amount)) {
+    return '-';
+  }
+
+  return `$${amount.toFixed(2)}`;
 }
 
 function truncateHash(hash) {
@@ -246,15 +263,9 @@ function renderPdf({ shipment, dispute, evidence, events, verification }) {
         doc.moveDown(0.3);
         doc.font('Helvetica-Bold').fontSize(9).text('Resolution');
         doc.font('Helvetica').fontSize(9);
-        doc.text(`Outcome: ${dispute.resolutionOutcome || 'settled'}`);
+        doc.text(`Resolution Outcome: ${formatOutcome(dispute.resolutionOutcome)}`);
         doc.text(
-          `Settled amount: ${
-            Number.isInteger(dispute.resolvedAmountCents)
-              ? `${dispute.resolvedAmountCents} cents (${formatMoney(
-                  dispute.resolvedAmountCents
-                )})`
-              : 'no money settled'
-          }`
+          `Resolution Amount: ${formatResolutionAmount(dispute.resolutionAmount)}`
         );
         doc.text(`Resolved at: ${formatTimestamp(dispute.resolvedAt)}`);
       }

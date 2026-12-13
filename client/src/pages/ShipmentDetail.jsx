@@ -199,6 +199,21 @@ export default function ShipmentDetail() {
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(null);
 
+  /** Verifies the stored chain; the sticky badge starts from this verdict. */
+  const runVerify = useCallback(async () => {
+    setVerifying(true);
+    setVerifyError(null);
+
+    try {
+      setVerification(await verifyShipment(id));
+    } catch (error) {
+      setVerification(null);
+      setVerifyError(error);
+    } finally {
+      setVerifying(false);
+    }
+  }, [id]);
+
   /**
    * One loader for the whole page. `silent` refreshes after a mutation without
    * replacing the page with a spinner.
@@ -226,6 +241,10 @@ export default function ShipmentDetail() {
         setTimeline(events);
         setEvidence(files);
         setDisputes(allDisputes);
+
+        // Verify automatically so the page never opens on "Unverified"; the
+        // request runs alongside the first paint instead of delaying it.
+        runVerify();
       } catch (error) {
         setLoadError(error);
       } finally {
@@ -234,7 +253,7 @@ export default function ShipmentDetail() {
         }
       }
     },
-    [id]
+    [id, runVerify]
   );
 
   useEffect(() => {
@@ -270,6 +289,16 @@ export default function ShipmentDetail() {
       return '—';
     }
 
+    const populated = shipment.supplierId && shipment.supplierId.name;
+
+    if (populated) {
+      return populated;
+    }
+
+    if (shipment.supplierName) {
+      return shipment.supplierName;
+    }
+
     const known = suppliers.find(
       (supplier) => String(supplier.id) === String(shipment.supplier)
     );
@@ -301,29 +330,18 @@ export default function ShipmentDetail() {
     const declaredKnown = items.some(
       (item) => item.supplierDeclaredQty !== null && item.supplierDeclaredQty !== undefined
     );
+    const receivedKnown =
+      Boolean(shipment && shipment.status !== 'po_created') &&
+      items.some((item) => item.receivedQty !== null && item.receivedQty !== undefined);
 
     return {
       ordered: sum('orderedQty'),
       declared: declaredKnown ? sum('supplierDeclaredQty') : null,
-      received: sum('receivedQty'),
+      received: receivedKnown ? sum('receivedQty') : null,
       missing: sum('missingQty'),
       damaged: sum('damagedQty'),
     };
   }, [shipment]);
-
-  async function handleVerify() {
-    setVerifying(true);
-    setVerifyError(null);
-
-    try {
-      setVerification(await verifyShipment(id));
-    } catch (error) {
-      setVerification(null);
-      setVerifyError(error);
-    } finally {
-      setVerifying(false);
-    }
-  }
 
   async function handleReceived(result) {
     const opened = result.dispute;
@@ -415,7 +433,13 @@ export default function ShipmentDetail() {
   const verifyAbsoluteUrl = `${window.location.origin}${verifyUrl}`;
 
   const hasDiscrepancy = totals.missing + totals.damaged > 0;
-  const receivedPending = shipment.status === 'po_created';
+  const receivedPending = shipment.status === 'po_created' || totals.received === null;
+
+  // The two-party claim can disagree with the count even when nothing is
+  // missing on paper, so compare the totals once both sides exist.
+  const declaredMismatch =
+    totals.declared !== null && totals.received !== null && totals.declared !== totals.received;
+  const declaredGap = declaredMismatch ? totals.declared - totals.received : 0;
 
   const canClaim =
     user &&
@@ -488,7 +512,11 @@ export default function ShipmentDetail() {
 
             <ArrowRight className="recon-arrow" aria-hidden="true" />
 
-            <div className={`recon-metric ${totals.declared === null ? 'is-empty' : ''}`}>
+            <div
+              className={`recon-metric ${totals.declared === null ? 'is-empty' : ''} ${
+                declaredMismatch ? 'recon-metric--mismatch' : ''
+              }`}
+            >
               <span className="recon-metric-label">
                 <FileSignature aria-hidden="true" />
                 Supplier declared
@@ -499,11 +527,21 @@ export default function ShipmentDetail() {
               <span className="recon-metric-unit">
                 {totals.declared === null ? 'not yet declared' : 'units'}
               </span>
+              {declaredMismatch && (
+                <span className="recon-mismatch-badge">
+                  <TriangleAlert aria-hidden="true" />
+                  Declared ≠ received
+                </span>
+              )}
             </div>
 
             <ArrowRight className="recon-arrow" aria-hidden="true" />
 
-            <div className={`recon-metric ${receivedPending ? 'is-empty' : ''}`}>
+            <div
+              className={`recon-metric ${receivedPending ? 'is-empty' : ''} ${
+                declaredMismatch ? 'recon-metric--mismatch' : ''
+              }`}
+            >
               <span className="recon-metric-label">
                 <PackageCheck aria-hidden="true" />
                 Warehouse received
@@ -514,6 +552,14 @@ export default function ShipmentDetail() {
               <span className="recon-metric-unit">
                 {receivedPending ? 'awaiting receipt' : 'units'}
               </span>
+              {declaredMismatch && (
+                <span className="recon-mismatch-badge">
+                  <TriangleAlert aria-hidden="true" />
+                  {declaredGap > 0
+                    ? `${declaredGap} fewer than declared`
+                    : `${Math.abs(declaredGap)} more than declared`}
+                </span>
+              )}
             </div>
           </div>
 
@@ -661,11 +707,11 @@ export default function ShipmentDetail() {
         <ChainTimeline
           events={timeline}
           shipmentId={shipment._id}
-          canDemo={Boolean(canUpdateDispute)}
+          canDemo={Boolean(user && user.role === 'admin')}
           verification={verification}
           verifying={verifying}
           verifyError={verifyError}
-          onVerify={handleVerify}
+          onVerify={runVerify}
         />
 
         <EvidenceManager
