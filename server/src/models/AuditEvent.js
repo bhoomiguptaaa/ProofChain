@@ -3,6 +3,7 @@
 const mongoose = require('mongoose');
 
 const EVENT_TYPES = [
+  'PO_CREATED',
   'SHIPMENT_CREATED',
   'SHIPMENT_DISPATCHED',
   'SHIPMENT_DELIVERED',
