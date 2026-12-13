@@ -39,6 +39,12 @@ function createApp(config) {
 
   const app = express();
 
+  // Render terminates TLS at its reverse proxy and forwards plain HTTP, so the
+  // client's address only exists in X-Forwarded-For. Trusting exactly one hop
+  // lets express-rate-limit key by the real client instead of the proxy, and
+  // lets `secure` cookies see the original request as https.
+  app.set('trust proxy', 1);
+
   // Every created shipment's chain head is signed with this key; config/env
   // guarantees it (HMAC_SECRET, falling back to JWT_SECRET).
   setSignatureSecret(config.HMAC_SECRET || config.JWT_SECRET);
