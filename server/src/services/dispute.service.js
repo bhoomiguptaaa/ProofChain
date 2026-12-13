@@ -114,11 +114,18 @@ async function getDisputeById(actor, disputeId) {
  * on the shipment's hash chain.
  *
  * @param {{ id: string, role: string }} actor
+ * `eventTimestamp` is programmatic only (seed data); HTTP bodies are validated
+ * by Zod, which strips unknown keys before the service sees them.
+ *
  * @param {string} disputeId
- * @param {{ message: string }} input
+ * @param {{ message: string, eventTimestamp?: Date | string }} input
  * @returns {Promise<object>} the updated dispute
  */
-async function addDisputeComment(actor, disputeId, { message }) {
+async function addDisputeComment(
+  actor,
+  disputeId,
+  { message, eventTimestamp }
+) {
   const { dispute, shipment } = await loadVisibleDispute(actor, disputeId);
 
   if (dispute.status === 'resolved') {
@@ -126,12 +133,14 @@ async function addDisputeComment(actor, disputeId, { message }) {
   }
 
   const previousStatus = dispute.status;
+  // The comment and its chain event describe the same moment.
+  const commentedAt = eventTimestamp ? new Date(eventTimestamp) : new Date();
 
   dispute.comments.push({
     author: actor.id,
     authorRole: actor.role,
     message,
-    createdAt: new Date(),
+    createdAt: commentedAt,
   });
 
   if (actor.role === 'supplier' && dispute.status === 'open') {
@@ -151,6 +160,7 @@ async function addDisputeComment(actor, disputeId, { message }) {
       previousStatus,
       status: dispute.status,
     },
+    timestamp: commentedAt,
   });
 
   await recordChainTip(shipment, event);
@@ -169,13 +179,14 @@ async function addDisputeComment(actor, disputeId, { message }) {
  *   note?: string,
  *   resolutionOutcome?: string,
  *   resolvedAmountCents?: number | null,
+ *   eventTimestamp?: Date | string,
  * }} input
  * @returns {Promise<object>} the updated dispute
  */
 async function updateDisputeStatus(
   actor,
   disputeId,
-  { status, note = '', resolutionOutcome, resolvedAmountCents }
+  { status, note = '', resolutionOutcome, resolvedAmountCents, eventTimestamp }
 ) {
   const { dispute, shipment } = await loadVisibleDispute(actor, disputeId);
 
@@ -198,7 +209,7 @@ async function updateDisputeStatus(
     dispute.resolutionOutcome = resolutionOutcome || 'settled';
     dispute.resolvedAmountCents =
       resolvedAmountCents === undefined ? null : resolvedAmountCents;
-    dispute.resolvedAt = new Date();
+    dispute.resolvedAt = eventTimestamp ? new Date(eventTimestamp) : new Date();
   }
 
   await dispute.save();
@@ -220,6 +231,7 @@ async function updateDisputeStatus(
           }
         : {}),
     },
+    timestamp: eventTimestamp,
   });
 
   if (status === 'resolved') {

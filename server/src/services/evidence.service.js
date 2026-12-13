@@ -52,7 +52,8 @@ function evidenceNotFound() {
  * @param {string} shipmentId
  * @param {{ buffer: Buffer, size?: number, mimetype?: string, originalname?: string }} file
  * @param {string} [caption]
- * @param {{ uploadDir?: string }} [options]
+ * @param {{ uploadDir?: string, eventTimestamp?: Date | string }} [options]
+ *   `eventTimestamp` is programmatic only (seed data), never a request body.
  * @returns {Promise<object>} the created Evidence document
  */
 async function uploadEvidence(actor, shipmentId, file, caption = '', options = {}) {
@@ -107,6 +108,7 @@ async function uploadEvidence(actor, shipmentId, file, caption = '', options = {
         caption: evidence.caption,
         sha256,
       },
+      timestamp: options.eventTimestamp,
     });
 
     evidence.auditEvent = event._id;

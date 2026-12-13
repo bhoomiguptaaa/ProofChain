@@ -70,6 +70,7 @@ function plainItems(items) {
     name: item.name,
     unitPriceCents: item.unitPriceCents,
     orderedQty: item.orderedQty,
+    supplierDeclaredQty: item.supplierDeclaredQty ?? null,
     receivedQty: item.receivedQty,
     damagedQty: item.damagedQty,
     missingQty: item.missingQty,
@@ -79,11 +80,19 @@ function plainItems(items) {
 /**
  * Creates a purchase order and opens its hash chain with `PO_CREATED`.
  *
+ * `eventTimestamp` is programmatic only (seed data); HTTP bodies are validated
+ * by Zod, which strips any unknown key before the service sees it.
+ *
  * @param {{ id: string, role: string }} actor
- * @param {{ poNumber: string, supplierId: string, items: object[] }} data
+ * @param {{
+ *   poNumber: string,
+ *   supplierId: string,
+ *   items: object[],
+ *   eventTimestamp?: Date | string,
+ * }} data
  * @returns {Promise<object>} the created Shipment
  */
-async function createShipment(actor, { poNumber, supplierId, items }) {
+async function createShipment(actor, { poNumber, supplierId, items, eventTimestamp }) {
   let supplier = null;
 
   try {
@@ -106,6 +115,7 @@ async function createShipment(actor, { poNumber, supplierId, items }) {
     name: item.name,
     unitPriceCents: item.unitPriceCents,
     orderedQty: item.orderedQty,
+    supplierDeclaredQty: item.supplierDeclaredQty ?? null,
     receivedQty: 0,
     damagedQty: 0,
     missingQty: 0,
@@ -143,6 +153,7 @@ async function createShipment(actor, { poNumber, supplierId, items }) {
       createdBy: String(actor.id),
       items: plainItems(shipment.items),
     },
+    timestamp: eventTimestamp,
   });
 
   applyChainTip(shipment, event);
@@ -196,12 +207,15 @@ async function getShipmentById(actor, shipmentId) {
  * Reconciles a warehouse receipt against the PO and auto-opens a dispute when
  * anything is short or damaged.
  *
+ * `eventTimestamp` is programmatic only and is reused for every event the
+ * receipt produces, so a seeded delivery reads as one moment in time.
+ *
  * @param {{ id: string, role: string }} actor
  * @param {string} shipmentId
- * @param {{ items: object[], note?: string }} data
+ * @param {{ items: object[], note?: string, eventTimestamp?: Date | string }} data
  * @returns {Promise<{ shipment: object, dispute: object | null }>}
  */
-async function receiveShipment(actor, shipmentId, { items, note }) {
+async function receiveShipment(actor, shipmentId, { items, note, eventTimestamp }) {
   const shipment = await loadVisibleShipment(actor, shipmentId);
 
   if (shipment.receivedAt || shipment.status !== 'po_created') {
@@ -265,6 +279,7 @@ async function receiveShipment(actor, shipmentId, { items, note }) {
       financialExposureCents,
       note: note || '',
     },
+    timestamp: eventTimestamp,
   });
 
   let dispute = null;
@@ -281,6 +296,7 @@ async function receiveShipment(actor, shipmentId, { items, note }) {
         totalDamagedQty: totalDamaged,
         financialExposureCents,
       },
+      timestamp: eventTimestamp,
     });
 
     dispute = await Dispute.create({
@@ -307,6 +323,7 @@ async function receiveShipment(actor, shipmentId, { items, note }) {
         damagedQty: totalDamaged,
         financialExposureCents,
       },
+      timestamp: eventTimestamp,
     });
 
     shipment.status = 'disputed';
@@ -314,7 +331,9 @@ async function receiveShipment(actor, shipmentId, { items, note }) {
     shipment.status = 'received';
   }
 
-  shipment.receivedAt = new Date();
+  // The event timestamp is the receipt's canonical moment; reuse it so the
+  // document and the chain never disagree by a few milliseconds.
+  shipment.receivedAt = receiptEvent.timestamp;
   shipment.receivedBy = actor.id;
   shipment.financialExposureCents = financialExposureCents;
   applyChainTip(shipment, lastEvent);
@@ -570,11 +589,88 @@ async function restoreShipmentChain(actor, shipmentId) {
   };
 }
 
+/**
+ * Records the supplier's own declaration of how many units left their dock.
+ *
+ * This is a claim, not a receipt: it is stored beside the warehouse's counts and
+ * appended to the chain as `SUPPLIER_CLAIM_RECORDED`, so "declared 470, received
+ * 460" remains a two-party record instead of one overwritten number. A supplier
+ * may only claim on its own shipment (loadVisibleShipment enforces that and
+ * answers 404 otherwise); admins may claim on any open shipment.
+ *
+ * @param {{ id: string, role: string }} actor
+ * @param {string} shipmentId
+ * @param {{ items: { sku: string, supplierDeclaredQty: number }[], eventTimestamp?: Date | string }} input
+ * @returns {Promise<object>} the updated shipment
+ */
+async function recordSupplierClaim(
+  actor,
+  shipmentId,
+  { items, eventTimestamp }
+) {
+  const shipment = await loadVisibleShipment(actor, shipmentId);
+
+  if (shipment.status === 'resolved') {
+    throw new AppError('This shipment is closed and can no longer be claimed', 409, {
+      code: 'SHIPMENT_CLOSED',
+    });
+  }
+
+  const bySku = new Map();
+
+  for (const line of items) {
+    if (bySku.has(line.sku)) {
+      throw invalid(`Duplicate item in claim: ${line.sku}`, 'DUPLICATE_ITEM');
+    }
+
+    bySku.set(line.sku, line);
+  }
+
+  const knownSkus = new Set(shipment.items.map((item) => item.sku));
+
+  for (const sku of bySku.keys()) {
+    if (!knownSkus.has(sku)) {
+      throw invalid(`Unknown item in claim: ${sku}`, 'UNKNOWN_ITEM');
+    }
+  }
+
+  for (const item of shipment.items) {
+    const claim = bySku.get(item.sku);
+
+    if (claim) {
+      item.supplierDeclaredQty = claim.supplierDeclaredQty;
+    }
+  }
+
+  const claimed = shipment.items
+    .filter((item) => bySku.has(item.sku))
+    .map((item) => ({ sku: item.sku, declaredQty: item.supplierDeclaredQty }));
+
+  const event = await appendEvent({
+    shipmentId: shipment._id,
+    eventType: 'SUPPLIER_CLAIM_RECORDED',
+    actorId: actor.id,
+    actorRole: actor.role,
+    payload: {
+      items: claimed,
+      totalDeclaredQty: claimed.reduce((sum, line) => sum + line.declaredQty, 0),
+      supplierId: String(shipment.supplier),
+    },
+    timestamp: eventTimestamp,
+  });
+
+  applyChainTip(shipment, event);
+  await shipment.save();
+
+  return shipment;
+}
+
 module.exports = {
   createShipment,
   listShipments,
   getShipmentById,
   receiveShipment,
+  recordSupplierClaim,
   getTimeline,
   verifyShipmentChain,
   publicVerify,

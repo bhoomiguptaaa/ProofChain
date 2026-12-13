@@ -7,6 +7,7 @@ const { validateBody } = require('../middleware/validate');
 const {
   createShipmentSchema,
   receiveShipmentSchema,
+  supplierClaimSchema,
 } = require('../validators/shipment.validator');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { csrfProtection } = require('../middleware/csrf');
@@ -82,6 +83,17 @@ function createShipmentRouter(config) {
     csrfProtection(config),
     validateBody(receiveShipmentSchema),
     controller.receive
+  );
+
+  // The supplier's own shipped-quantity declaration. Suppliers are scoped to
+  // their own shipments by the service; admins may record it on any shipment.
+  router.patch(
+    '/:id/supplier-claim',
+    requireAuth(config),
+    requireRole('supplier', 'admin'),
+    csrfProtection(config),
+    validateBody(supplierClaimSchema),
+    controller.supplierClaim
   );
 
   // Demo-only: break / repair one event without recomputing its hash. The

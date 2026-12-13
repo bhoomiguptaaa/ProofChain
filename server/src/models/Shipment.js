@@ -33,6 +33,21 @@ const shipmentItemSchema = new mongoose.Schema(
     name: { type: String, required: true, trim: true },
     unitPriceCents: integer(0),
     orderedQty: integer(1),
+    /**
+     * Supplier's own declaration of how many units left their dock. Null until
+     * the supplier makes a structured claim; never derived from the receipt, so
+     * "declared 470, received 460" stays a two-party record rather than one
+     * number overwritten by the warehouse.
+     */
+    supplierDeclaredQty: {
+      type: Number,
+      default: null,
+      min: 0,
+      validate: {
+        validator: (value) => value === null || Number.isInteger(value),
+        message: 'supplierDeclaredQty must be an integer',
+      },
+    },
     receivedQty: { ...integer(0), required: false, default: 0 },
     damagedQty: { ...integer(0), required: false, default: 0 },
     missingQty: { ...integer(0), required: false, default: 0 },

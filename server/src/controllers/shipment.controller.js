@@ -5,6 +5,7 @@ const {
   listShipments,
   getShipmentById,
   receiveShipment,
+  recordSupplierClaim,
   getTimeline,
   verifyShipmentChain,
   getSupplierReceipt,
@@ -57,6 +58,12 @@ function createShipmentController() {
       }
 
       return res.status(201).json(body);
+    }),
+
+    supplierClaim: asyncHandler(async (req, res) => {
+      const shipment = await recordSupplierClaim(req.user, req.params.id, req.body);
+
+      return res.status(200).json({ shipment });
     }),
 
     timeline: asyncHandler(async (req, res) => {

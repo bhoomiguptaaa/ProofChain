@@ -17,7 +17,8 @@ const RESOLUTION_OUTCOMES = [
   'credit_note',
   'replacement_shipped',
   'partial_refund',
-  'rejected_no_fault',
+  'write_off',
+  'claim_rejected',
   'settled',
 ];
 

@@ -33,6 +33,25 @@ const shipmentItem = z.object({
     .max(200, 'name must be at most 200 characters'),
   unitPriceCents: nonNegativeInt('unitPriceCents'),
   orderedQty: positiveInt('orderedQty'),
+  /** Optional supplier declaration carried over from a prior arrangement. */
+  supplierDeclaredQty: nonNegativeInt('supplierDeclaredQty').optional(),
+});
+
+/**
+ * A supplier's own declaration, one line per SKU. Unknown keys are stripped by
+ * Zod, so an `eventTimestamp` can never arrive from a request body.
+ */
+const supplierClaimSchema = z.object({
+  items: z
+    .array(
+      z.object({
+        sku,
+        supplierDeclaredQty: nonNegativeInt('supplierDeclaredQty'),
+      }),
+      { message: 'items must be an array' }
+    )
+    .min(1, 'At least one item is required')
+    .max(50, 'At most 50 items per claim'),
 });
 
 /**
@@ -87,4 +106,8 @@ const receiveShipmentSchema = z.object({
     .optional(),
 });
 
-module.exports = { createShipmentSchema, receiveShipmentSchema };
+module.exports = {
+  createShipmentSchema,
+  receiveShipmentSchema,
+  supplierClaimSchema,
+};

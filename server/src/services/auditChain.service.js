@@ -77,6 +77,40 @@ function computeEventHash(eventFields) {
 }
 
 /**
+ * Freezes an optional caller-supplied event time. Seeded histories pass an
+ * explicit, already-past instant so their timelines read realistically; the
+ * exact Date is then hashed and stored, so verification still matches.
+ *
+ * @param {Date | string | undefined | null} value
+ * @returns {Date}
+ */
+function normaliseTimestamp(value) {
+  if (value === undefined || value === null) {
+    return new Date();
+  }
+
+  if (value instanceof Date) {
+    if (Number.isNaN(value.getTime())) {
+      throw new TypeError('timestamp must be a valid Date');
+    }
+
+    return new Date(value.getTime());
+  }
+
+  if (typeof value === 'string') {
+    const parsed = new Date(value);
+
+    if (Number.isNaN(parsed.getTime())) {
+      throw new TypeError(`Invalid timestamp: ${value}`);
+    }
+
+    return parsed;
+  }
+
+  throw new TypeError('timestamp must be a Date or an ISO-8601 string');
+}
+
+/**
  * Appends one event to a shipment's chain.
  *
  * `seq` comes from the highest existing event, so callers never supply it. The
@@ -91,6 +125,7 @@ function computeEventHash(eventFields) {
  *   actorRole?: string | null,
  *   payload?: object,
  *   fileHash?: string | null,
+ *   timestamp?: Date | string,
  * }} input
  * @returns {Promise<object>} the created AuditEvent document
  */
@@ -101,6 +136,7 @@ async function appendEvent({
   actorRole = null,
   payload = {},
   fileHash = null,
+  timestamp: timestampInput,
 } = {}) {
   if (shipmentId === undefined || shipmentId === null || String(shipmentId) === '') {
     throw new TypeError('appendEvent requires a shipmentId');
@@ -116,6 +152,10 @@ async function appendEvent({
     throw new TypeError('payload must be a plain object');
   }
 
+  // One Date instance for the digest, the stored document and any retry, so the
+  // millisecond value cannot drift between hashing and persistence.
+  const timestamp = normaliseTimestamp(timestampInput);
+
   for (let attempt = 1; attempt <= MAX_APPEND_ATTEMPTS; attempt += 1) {
     const previous = await AuditEvent.findOne({ shipment: shipmentId })
       .sort({ seq: -1 })
@@ -123,10 +163,6 @@ async function appendEvent({
 
     const seq = previous ? previous.seq + 1 : 1;
     const prevHash = previous ? previous.hash : GENESIS_HASH;
-
-    // One Date instance for both the digest and the stored document, so the
-    // millisecond value cannot drift between hashing and persistence.
-    const timestamp = new Date();
 
     const hash = computeEventHash({
       shipment: shipmentId,
