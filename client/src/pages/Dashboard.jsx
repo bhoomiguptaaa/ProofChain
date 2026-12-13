@@ -1,5 +1,14 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
+import {
+  ArrowDownUp,
+  BarChart3,
+  CircleCheck,
+  PackageCheck,
+  Search,
+  TrendingUp,
+  TriangleAlert,
+} from 'lucide-react';
 
 import { useAuth } from '../app/AuthContext';
 import {
@@ -26,6 +35,29 @@ const STATUS_BADGES = {
 
 const FILTERS = ['all', 'po_created', 'received', 'disputed', 'resolved'];
 
+/** Ascending severity for the Status sort: what needs attention first. */
+const STATUS_ORDER = {
+  disputed: 0,
+  discrepancy_detected: 1,
+  po_created: 2,
+  received: 3,
+  resolved: 4,
+};
+
+const SORT_OPTIONS = [
+  { value: 'newest', label: 'Newest' },
+  { value: 'exposure', label: 'Highest exposure' },
+  { value: 'status', label: 'Status' },
+];
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+const shortDate = new Intl.DateTimeFormat('en-US', {
+  month: 'short',
+  day: 'numeric',
+  year: 'numeric',
+});
+
 const EMPTY_ITEM = { sku: '', name: '', orderedQty: '1', unitPrice: '' };
 
 const currency = new Intl.NumberFormat('en-US', {
@@ -35,6 +67,40 @@ const currency = new Intl.NumberFormat('en-US', {
 
 function formatMoney(cents) {
   return currency.format((Number(cents) || 0) / 100);
+}
+
+function formatDate(value) {
+  if (!value) {
+    return '—';
+  }
+
+  const date = new Date(value);
+
+  return Number.isNaN(date.getTime()) ? '—' : shortDate.format(date);
+}
+
+/** Missing + damaged units on one shipment; the table's Severity column. */
+function severityUnits(shipment) {
+  return (Array.isArray(shipment.items) ? shipment.items : []).reduce(
+    (sum, item) =>
+      sum + (Number(item.missingQty) || 0) + (Number(item.damagedQty) || 0),
+    0
+  );
+}
+
+/** Whole days since the PO was raised; null once the shipment is resolved. */
+function daysOpen(shipment) {
+  if (shipment.status === 'resolved') {
+    return null;
+  }
+
+  const startedAt = new Date(shipment.createdAt).getTime();
+
+  if (Number.isNaN(startedAt)) {
+    return null;
+  }
+
+  return Math.max(0, Math.floor((Date.now() - startedAt) / DAY_MS));
 }
 
 function emptyForm() {
@@ -90,6 +156,8 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(null);
   const [filter, setFilter] = useState('all');
+  const [search, setSearch] = useState('');
+  const [sort, setSort] = useState('newest');
 
   const [suppliers, setSuppliers] = useState([]);
   const [suppliersError, setSuppliersError] = useState(null);
@@ -147,86 +215,126 @@ export default function Dashboard() {
     [suppliers]
   );
 
-  function supplierLabel(shipment) {
-    const known = supplierNames.get(String(shipment.supplier));
+  const supplierLabel = useCallback(
+    (shipment) => {
+      const known = supplierNames.get(String(shipment.supplier));
 
-    if (known) {
-      return known;
-    }
+      if (known) {
+        return known;
+      }
 
-    if (user && String(shipment.supplier) === String(user._id)) {
-      return user.name;
-    }
+      if (user && String(shipment.supplier) === String(user._id)) {
+        return user.name;
+      }
 
-    // The list endpoint returns a supplier id, not a name; show a short
-    // reference rather than pretending to know it.
-    return `Supplier ${String(shipment.supplier).slice(-6)}`;
-  }
-
-  const stats = useMemo(
-    () => ({
-      total: shipments.length,
-      disputed: shipments.filter((shipment) => shipment.status === 'disputed').length,
-      clean: shipments.filter((shipment) => shipment.status === 'received').length,
-      exposure: shipments.reduce(
-        (sum, shipment) => sum + (Number(shipment.financialExposureCents) || 0),
-        0
-      ),
-    }),
-    [shipments]
+      // The list endpoint returns a supplier id, not a name; show a short
+      // reference rather than pretending to know it.
+      return `Supplier ${String(shipment.supplier).slice(-6)}`;
+    },
+    [supplierNames, user]
   );
 
   /**
-   * Roll-up for the reconciliation banner: what is still unresolved, how many
-   * units are affected, and how much money is at risk. `target` is the shipment
-   * the banner's button jumps to - the first active dispute, or the shipment
-   * carrying the most exposure when nothing is flagged as disputed.
+   * Exposure is split so the cards and the alert banner can never disagree:
+   * open exposure is disputed shipments only, recovered is resolved shipments
+   * (their snapshotted exposure is the amount that was recovered or written off).
+   */
+  const stats = useMemo(() => {
+    const disputed = shipments.filter((shipment) => shipment.status === 'disputed');
+    const resolved = shipments.filter((shipment) => shipment.status === 'resolved');
+
+    const sumExposure = (list) =>
+      list.reduce(
+        (sum, shipment) => sum + (Number(shipment.financialExposureCents) || 0),
+        0
+      );
+
+    return {
+      total: shipments.length,
+      disputed: disputed.length,
+      openExposureCents: sumExposure(disputed),
+      resolvedRecoveredCents: sumExposure(resolved),
+    };
+  }, [shipments]);
+
+  /**
+   * Roll-up for the reconciliation banner: active disputes only, using the same
+   * exposure figure as the Open exposure card. `target` is the first active
+   * dispute, so the banner's button always jumps somewhere useful.
    */
   const reconciliation = useMemo(() => {
     const disputed = shipments.filter((shipment) => shipment.status === 'disputed');
 
-    const disputedExposure = disputed.reduce(
-      (sum, shipment) => sum + (Number(shipment.financialExposureCents) || 0),
-      0
-    );
-
-    const totalExposure = shipments.reduce(
-      (sum, shipment) => sum + (Number(shipment.financialExposureCents) || 0),
-      0
-    );
-
-    const affectedUnits = disputed.reduce(
-      (sum, shipment) =>
-        sum +
-        (Array.isArray(shipment.items) ? shipment.items : []).reduce(
-          (itemSum, item) =>
-            itemSum + (Number(item.missingQty) || 0) + (Number(item.damagedQty) || 0),
-          0
-        ),
-      0
-    );
-
-    const target =
-      disputed[0] ||
-      shipments.find((shipment) => (Number(shipment.financialExposureCents) || 0) > 0) ||
-      null;
-
     return {
       count: disputed.length,
-      affectedUnits,
-      exposure: disputed.length > 0 ? disputedExposure : totalExposure,
-      target,
-      visible: disputed.length > 0 || totalExposure > 0,
+      affectedUnits: disputed.reduce((sum, shipment) => sum + severityUnits(shipment), 0),
+      exposure: disputed.reduce(
+        (sum, shipment) => sum + (Number(shipment.financialExposureCents) || 0),
+        0
+      ),
+      target: disputed[0] || null,
+      visible: disputed.length > 0,
     };
   }, [shipments]);
 
-  const visibleShipments = useMemo(
-    () =>
-      filter === 'all'
-        ? shipments
-        : shipments.filter((shipment) => shipment.status === filter),
-    [shipments, filter]
+  /** Disputed exposure grouped by supplier, for the compact bar chart. */
+  const exposureBySupplier = useMemo(() => {
+    const bySupplier = new Map();
+
+    for (const shipment of shipments) {
+      if (shipment.status !== 'disputed') {
+        continue;
+      }
+
+      const label = supplierLabel(shipment);
+      bySupplier.set(
+        label,
+        (bySupplier.get(label) || 0) + (Number(shipment.financialExposureCents) || 0)
+      );
+    }
+
+    return [...bySupplier.entries()]
+      .map(([label, cents]) => ({ label, cents }))
+      .sort((a, b) => b.cents - a.cents);
+  }, [shipments, supplierLabel]);
+
+  const maxSupplierExposure = useMemo(
+    () => exposureBySupplier.reduce((max, row) => Math.max(max, row.cents), 0),
+    [exposureBySupplier]
   );
+
+  const visibleShipments = useMemo(() => {
+    const term = search.trim().toLowerCase();
+
+    const filtered = shipments
+      .filter((shipment) => filter === 'all' || shipment.status === filter)
+      .filter(
+        (shipment) =>
+          term === '' ||
+          shipment.poNumber.toLowerCase().includes(term) ||
+          supplierLabel(shipment).toLowerCase().includes(term)
+      );
+
+    const sorted = [...filtered];
+
+    if (sort === 'exposure') {
+      sorted.sort(
+        (a, b) =>
+          (Number(b.financialExposureCents) || 0) -
+          (Number(a.financialExposureCents) || 0)
+      );
+    } else if (sort === 'status') {
+      sorted.sort(
+        (a, b) =>
+          (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9) ||
+          new Date(b.createdAt) - new Date(a.createdAt)
+      );
+    } else {
+      sorted.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    }
+
+    return sorted;
+  }, [shipments, filter, search, sort, supplierLabel]);
 
   /** Drops one stale validation message as soon as its field is edited. */
   function clearFieldError(key) {
@@ -333,20 +441,46 @@ export default function Dashboard() {
 
         <div className="stat-grid">
           <div className="stat-card">
-            <span className="stat-label">Total shipments</span>
+            <div className="stat-card-head">
+              <span className="stat-label">Total shipments</span>
+              <span className="stat-icon" aria-hidden="true">
+                <PackageCheck />
+              </span>
+            </div>
             <span className="stat-value">{stats.total}</span>
+            <span className="stat-footnote">Every PO you can see</span>
           </div>
           <div className="stat-card stat-card--warning">
-            <span className="stat-label">Active disputes</span>
+            <div className="stat-card-head">
+              <span className="stat-label">Active disputes</span>
+              <span className="stat-icon" aria-hidden="true">
+                <TriangleAlert />
+              </span>
+            </div>
             <span className="stat-value">{stats.disputed}</span>
+            <span className="stat-footnote">Shipments still in dispute</span>
+          </div>
+          <div className="stat-card stat-card--danger">
+            <div className="stat-card-head">
+              <span className="stat-label">Open exposure</span>
+              <span className="stat-icon" aria-hidden="true">
+                <TrendingUp />
+              </span>
+            </div>
+            <span className="stat-value">{formatMoney(stats.openExposureCents)}</span>
+            <span className="stat-footnote">Disputed shipments only</span>
           </div>
           <div className="stat-card stat-card--success">
-            <span className="stat-label">Clean deliveries</span>
-            <span className="stat-value">{stats.clean}</span>
-          </div>
-          <div className="stat-card">
-            <span className="stat-label">Total financial exposure</span>
-            <span className="stat-value">{formatMoney(stats.exposure)}</span>
+            <div className="stat-card-head">
+              <span className="stat-label">Resolved / recovered</span>
+              <span className="stat-icon" aria-hidden="true">
+                <CircleCheck />
+              </span>
+            </div>
+            <span className="stat-value">
+              {formatMoney(stats.resolvedRecoveredCents)}
+            </span>
+            <span className="stat-footnote">Exposure closed on resolved POs</span>
           </div>
         </div>
 
@@ -554,18 +688,90 @@ export default function Dashboard() {
           </section>
         )}
 
-        <div className="filter-bar" role="group" aria-label="Filter shipments by status">
-          {FILTERS.map((value) => (
-            <button
-              key={value}
-              type="button"
-              className="filter-pill"
-              aria-pressed={filter === value}
-              onClick={() => setFilter(value)}
+        {!loading && !loadError && shipments.length > 0 && (
+          <section className="exposure-chart" aria-labelledby="exposure-chart-title">
+            <div className="exposure-chart-head">
+              <h2 className="exposure-chart-title" id="exposure-chart-title">
+                <BarChart3 aria-hidden="true" />
+                Open exposure by supplier
+              </h2>
+              <p className="exposure-chart-sub">
+                Disputed shipments only · {formatMoney(stats.openExposureCents)} open
+              </p>
+            </div>
+
+            {exposureBySupplier.length === 0 ? (
+              <p className="exposure-chart-empty">
+                No open exposure — every dispute on these shipments is resolved.
+              </p>
+            ) : (
+              <div className="chart-bars">
+                {exposureBySupplier.map((row) => (
+                  <div className="chart-row" key={row.label}>
+                    <span className="chart-label" title={row.label}>
+                      {row.label}
+                    </span>
+                    <span className="chart-track">
+                      <span
+                        className="chart-bar"
+                        style={{
+                          width: `${Math.max(
+                            4,
+                            Math.round((row.cents / maxSupplierExposure) * 100)
+                          )}%`,
+                        }}
+                      />
+                    </span>
+                    <span className="chart-value">{formatMoney(row.cents)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        <div className="table-tools">
+          <div className="filter-bar" role="group" aria-label="Filter shipments by status">
+            {FILTERS.map((value) => (
+              <button
+                key={value}
+                type="button"
+                className="filter-pill"
+                aria-pressed={filter === value}
+                onClick={() => setFilter(value)}
+              >
+                {value === 'all' ? 'All' : STATUS_LABELS[value]}
+              </button>
+            ))}
+          </div>
+
+          <label className="search-field">
+            <Search aria-hidden="true" />
+            <span className="visually-hidden">Search shipments</span>
+            <input
+              className="field-input"
+              type="search"
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder="Search PO or supplier"
+            />
+          </label>
+
+          <label className="sort-field">
+            <ArrowDownUp aria-hidden="true" />
+            <span>Sort</span>
+            <select
+              value={sort}
+              onChange={(event) => setSort(event.target.value)}
+              aria-label="Sort shipments"
             >
-              {value === 'all' ? 'All' : STATUS_LABELS[value]}
-            </button>
-          ))}
+              {SORT_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
         </div>
 
         {loading && (
@@ -590,18 +796,23 @@ export default function Dashboard() {
           <div className="card state-card">
             <h2>No shipments to show</h2>
             <p className="card-text">
-              {filter === 'all'
-                ? canCreate
-                  ? 'Create your first purchase order to start a hash-chained shipment record.'
-                  : 'Shipments assigned to you will appear here.'
-                : 'No shipment matches this status filter.'}
+              {search.trim()
+                ? `No PO number or supplier matches “${search.trim()}”.`
+                : filter !== 'all'
+                  ? 'No shipment matches this status filter.'
+                  : canCreate
+                    ? 'Create your first purchase order to start a hash-chained shipment record.'
+                    : 'Shipments assigned to you will appear here.'}
             </p>
-            {filter !== 'all' && (
+            {(filter !== 'all' || search.trim()) && (
               <div className="alert-actions">
                 <button
                   type="button"
                   className="btn btn-secondary btn-sm"
-                  onClick={() => setFilter('all')}
+                  onClick={() => {
+                    setFilter('all');
+                    setSearch('');
+                  }}
                 >
                   Show all
                 </button>
@@ -619,18 +830,15 @@ export default function Dashboard() {
             <div className="recon-main">
               <p className="eyebrow">Reconciliation alert</p>
               <h2 className="recon-title" id="reconciliation-title">
-                {reconciliation.count > 0
-                  ? `${reconciliation.count} active ${
-                      reconciliation.count === 1 ? 'discrepancy' : 'discrepancies'
-                    } awaiting resolution`
-                  : 'Money is tied up in unreconciled shipments'}
+                {reconciliation.count} active{' '}
+                {reconciliation.count === 1 ? 'discrepancy' : 'discrepancies'} awaiting
+                resolution
               </h2>
               <p className="recon-text">
-                {reconciliation.count > 0
-                  ? `${reconciliation.affectedUnits} ${
-                      reconciliation.affectedUnits === 1 ? 'unit is' : 'units are'
-                    } missing or damaged across these deliveries. Resolve each dispute to release the exposure.`
-                  : 'No shipment is currently flagged as disputed, but exposure is still recorded against the deliveries below.'}
+                {reconciliation.affectedUnits}{' '}
+                {reconciliation.affectedUnits === 1 ? 'unit is' : 'units are'} missing or
+                damaged across these deliveries. Resolve each dispute to release the
+                exposure.
               </p>
             </div>
 
@@ -667,44 +875,76 @@ export default function Dashboard() {
                 <tr>
                   <th scope="col">PO number</th>
                   <th scope="col">Supplier</th>
+                  <th scope="col">Date</th>
                   <th scope="col">Status</th>
-                  <th scope="col">Items</th>
-                  <th scope="col">Financial exposure</th>
+                  <th scope="col">Severity</th>
+                  <th scope="col">Exposure</th>
+                  <th scope="col">Days open</th>
                   <th scope="col">
                     <span className="visually-hidden">Open</span>
                   </th>
                 </tr>
               </thead>
               <tbody>
-                {visibleShipments.map((shipment) => (
-                  <tr key={shipment._id}>
-                    <td>
-                      <Link className="table-link" to={`/shipments/${shipment._id}`}>
-                        {shipment.poNumber}
-                      </Link>
-                    </td>
-                    <td>{supplierLabel(shipment)}</td>
-                    <td>
-                      <span
-                        className={`badge ${
-                          STATUS_BADGES[shipment.status] || 'badge-neutral'
+                {visibleShipments.map((shipment) => {
+                  const units = severityUnits(shipment);
+                  const open = daysOpen(shipment);
+
+                  return (
+                    <tr key={shipment._id}>
+                      <td>
+                        <Link
+                          className="table-link po-number"
+                          to={`/shipments/${shipment._id}`}
+                        >
+                          {shipment.poNumber}
+                        </Link>
+                      </td>
+                      <td>{supplierLabel(shipment)}</td>
+                      <td className="table-date">{formatDate(shipment.createdAt)}</td>
+                      <td>
+                        <span
+                          className={`badge ${
+                            STATUS_BADGES[shipment.status] || 'badge-neutral'
+                          }`}
+                        >
+                          {STATUS_LABELS[shipment.status] || shipment.status}
+                        </span>
+                      </td>
+                      <td>
+                        <span
+                          className={`severity ${
+                            units === 0
+                              ? 'severity--none'
+                              : units >= 20
+                                ? 'severity--high'
+                                : ''
+                          }`}
+                        >
+                          {units === 0 ? 'None' : `${units} units`}
+                        </span>
+                      </td>
+                      <td className="num">
+                        {formatMoney(shipment.financialExposureCents)}
+                      </td>
+                      <td
+                        className={`days-open ${
+                          open === null ? 'days-open--closed' : ''
                         }`}
                       >
-                        {STATUS_LABELS[shipment.status] || shipment.status}
-                      </span>
-                    </td>
-                    <td>{Array.isArray(shipment.items) ? shipment.items.length : 0}</td>
-                    <td className="num">{formatMoney(shipment.financialExposureCents)}</td>
-                    <td>
-                      <Link
-                        className="btn btn-secondary btn-sm"
-                        to={`/shipments/${shipment._id}`}
-                      >
-                        Open
-                      </Link>
-                    </td>
-                  </tr>
-                ))}
+                        {open === null ? '—' : `${open}d`}
+                      </td>
+                      <td>
+                        <Link
+                          className="btn btn-secondary btn-sm"
+                          to={`/shipments/${shipment._id}`}
+                        >
+                          Open
+                        </Link>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

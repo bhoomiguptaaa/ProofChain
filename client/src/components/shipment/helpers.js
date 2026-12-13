@@ -36,7 +36,8 @@ export const RESOLUTION_OUTCOME_LABELS = {
   credit_note: 'Credit Note',
   replacement_shipped: 'Replacement Shipped',
   partial_refund: 'Partial Refund',
-  rejected_no_fault: 'Rejected (No Fault)',
+  write_off: 'Write-off',
+  claim_rejected: 'Claim Rejected',
   settled: 'Settled',
 };
 

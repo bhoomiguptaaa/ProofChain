@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
+import { BadgeCheck, CircleCheck, KeyRound, Search, ShieldCheck } from 'lucide-react';
 
 import { verifyPublicToken } from '../api/verify';
 import { truncateHash } from '../components/shipment/helpers';
@@ -136,6 +137,57 @@ export default function PublicVerify() {
             </button>
           </div>
         </form>
+
+        {phase !== 'result' && (
+          <section className="card sample-proof" aria-labelledby="sample-proof-title">
+            <h2 className="sample-proof-head" id="sample-proof-title">
+              <ShieldCheck aria-hidden="true" />
+              What a verified proof looks like
+            </h2>
+
+            <div className="sample-proof-card">
+              <p className="sample-proof-banner">
+                <CircleCheck aria-hidden="true" />
+                Chain valid · HMAC signature valid
+              </p>
+              <div className="sample-proof-rows">
+                <span>
+                  PO number <code>PO-2026-1001</code>
+                </span>
+                <span>
+                  Head SHA-256 <code>58d94edc2aec…</code>
+                </span>
+                <span>
+                  Head signature <code>90679fbaa766…</code>
+                </span>
+              </div>
+            </div>
+
+            <ol className="sample-steps">
+              <li>
+                <KeyRound aria-hidden="true" />
+                Get the 32-hex token from a shipment's proof link or from the demo seeder
+                output.
+              </li>
+              <li>
+                <Search aria-hidden="true" />
+                Paste it above: the server recomputes every hash and checks the HMAC on the
+                head.
+              </li>
+              <li>
+                <BadgeCheck aria-hidden="true" />
+                A green banner means the record is intact. A red banner names the first
+                broken event and the reason.
+              </li>
+            </ol>
+
+            <p className="card-text">
+              The demo seeder prints a live token for PO-2026-1001. From{' '}
+              <code>server/</code> run <code>node src/scripts/seedDemo.js</code>, then paste
+              the token it reports above.
+            </p>
+          </section>
+        )}
 
         {phase === 'loading' && (
           <div className="page-loading" role="status" aria-live="polite">

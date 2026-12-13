@@ -1,15 +1,16 @@
 :root {
   color-scheme: light;
 
-  /* Brand: teal reads as care and calm without suggesting clinical authority. */
-  --color-primary: #0f766e;
-  --color-primary-dark: #115e59;
-  --color-primary-soft: #ccfbf1;
-  --color-primary-wash: #f0fdfa;
+  /* Brand: deep navy authority with a cobalt accent. Navy reads as the ledger;
+     cobalt is reserved for actions and the chain's "verified" thread. */
+  --color-primary: #2563eb;
+  --color-primary-dark: #1d4ed8;
+  --color-primary-soft: #dbeafe;
+  --color-primary-wash: #eff6ff;
   --color-navy: #0f172a;
   --color-navy-soft: #1e293b;
 
-  /* Surfaces and text */
+  /* Surfaces and text: clean slate, no warm tint. */
   --color-surface: #ffffff;
   --color-surface-muted: #f8fafc;
   --color-surface-sunken: #f1f5f9;
@@ -18,28 +19,28 @@
   --color-text: #0f172a;
   --color-text-muted: #475569;
   --color-text-subtle: #64748b;
-  --color-focus: #0d9488;
+  --color-focus: #2563eb;
 
-  /* Semantic feedback */
-  --color-success: #15803d;
-  --color-success-strong: #166534;
-  --color-success-bg: #f0fdf4;
-  --color-success-border: #bbf7d0;
+  /* Semantic feedback: emerald valid/resolved, amber discrepancy, red disputed. */
+  --color-success: #059669;
+  --color-success-strong: #047857;
+  --color-success-bg: #ecfdf5;
+  --color-success-border: #a7f3d0;
   --color-warning: #b45309;
   --color-warning-strong: #92400e;
   --color-warning-bg: #fffbeb;
   --color-warning-border: #fde68a;
-  --color-danger: #b91c1c;
-  --color-danger-strong: #991b1b;
+  --color-danger: #dc2626;
+  --color-danger-strong: #b91c1c;
   --color-danger-bg: #fef2f2;
   --color-danger-border: #fecaca;
   --color-info: #1d4ed8;
   --color-info-strong: #1e40af;
   --color-info-bg: #eff6ff;
   --color-info-border: #bfdbfe;
-  --color-accent: #6d28d9;
-  --color-accent-bg: #f5f3ff;
-  --color-accent-border: #ddd6fe;
+  --color-accent: #4f46e5;
+  --color-accent-bg: #eef2ff;
+  --color-accent-border: #c7d2fe;
 
   /* Spacing scale */
   --space-1: 0.25rem;
@@ -64,8 +65,10 @@
   --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.06);
   --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.08);
 
-  /* Type */
+  /* Type: PO numbers, hashes and signatures share one mono face. */
   --font-sans: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
     sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+    "Liberation Mono", monospace;
   --transition-fast: 120ms ease;
 }

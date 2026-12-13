@@ -1,14 +1,13 @@
+import { ShieldCheck } from 'lucide-react';
+
 export default function Footer() {
   return (
     <footer className="site-footer">
       <div className="container footer-inner">
+        <ShieldCheck aria-hidden="true" />
         <p className="footer-scope">
-          <strong>ProofChain</strong> is a web application with account registration, secure
-          cookie-based sessions, and protected user and administrator areas.
-        </p>
-        <p className="footer-scope">
-          Built with React, Vite, Express and MongoDB. Shipment histories are hash-chained with
-          SHA-256 and can be verified without an account.
+          <strong>ProofChain</strong> — tamper-evident shipment delivery ledger with SHA-256
+          hash chaining and HMAC-signed audit receipts.
         </p>
       </div>
     </footer>
