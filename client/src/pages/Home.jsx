@@ -106,17 +106,21 @@ export default function Home() {
                       </div>
                     )}
                     <div className="chain-node">
-                      <p className="chain-node-head">
-                        <Icon aria-hidden="true" />
-                        {node.label}
-                      </p>
-                      <p className="chain-node-meta">{node.meta}</p>
+                      <div className="chain-node-body">
+                        <p className="chain-node-meta">{node.meta}</p>
+                        <p className="chain-node-head">
+                          <Icon aria-hidden="true" />
+                          {node.label}
+                        </p>
+                      </div>
                       <p className="chain-node-hash">
-                        <span>
-                          prev <em>{node.prev}</em>
+                        <span className="chain-node-hash-row">
+                          <span className="chain-node-hash-label">prev</span>
+                          <em>{node.prev}</em>
                         </span>
-                        <span>
-                          hash <em>{node.hash}</em>
+                        <span className="chain-node-hash-row">
+                          <span className="chain-node-hash-label">hash</span>
+                          <em>{node.hash}</em>
                         </span>
                       </p>
                     </div>
