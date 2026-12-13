@@ -114,9 +114,11 @@ Indexes: `{ reference: 1 }` unique; `{ verifyToken: 1 }` unique sparse;
 | --- | --- | --- |
 | `shipment` | ObjectId → Shipment | required, indexed |
 | `seq` | Number | required, integer, ≥1, contiguous per shipment |
-| `type` | String | enum `SHIPMENT_CREATED`, `SHIPMENT_DISPATCHED`, `SHIPMENT_DELIVERED`, `RECEIPT_RECORDED`, `DISCREPANCY_DETECTED`, `DISPUTE_OPENED`, `DISPUTE_STATUS_CHANGED`, `DISPUTE_COMMENTED`, `EVIDENCE_ATTACHED`, `SHIPMENT_CLOSED` |
+| `eventType` | String | enum `SHIPMENT_CREATED`, `SHIPMENT_DISPATCHED`, `SHIPMENT_DELIVERED`, `RECEIPT_RECORDED`, `DISCREPANCY_DETECTED`, `DISPUTE_OPENED`, `DISPUTE_STATUS_CHANGED`, `DISPUTE_COMMENTED`, `EVIDENCE_ATTACHED`, `SHIPMENT_CLOSED` |
 | `actor` | ObjectId → User | `null` only for system-generated events |
+| `actorRole` | String | role held at the time: `procurement`, `warehouse`, `supplier`, `admin`, or `null` for system events |
 | `payload` | Mixed | per-type validated object (see below) |
+| `fileHash` | String | 64-hex SHA-256 of a referenced evidence file, or `null` |
 | `timestamp` | Date | frozen at creation; serialised as ISO-8601 UTC with milliseconds |
 | `prevHash` | String | 64-hex digest of `seq - 1`, or the literal `GENESIS` when `seq === 1` |
 | `hash` | String | 64-hex SHA-256 digest of this event, defined in §4 |
@@ -182,14 +184,16 @@ Digests must be reproducible byte-for-byte, so serialization is fixed:
 
 ### Digest fields
 
-`hash = sha256hex(canonicalize({ shipment, seq, type, actor, payload, timestamp, prevHash }))`
+`hash = sha256hex(canonicalize({ shipment, seq, eventType, actor, actorRole, fileHash, payload, timestamp, prevHash }))`
 
 | Field | Encoding |
 | --- | --- |
 | `shipment` | 24-hex ObjectId string |
 | `seq` | integer ≥1 |
-| `type` | enum string from §3 |
+| `eventType` | enum string from §3 |
 | `actor` | 24-hex ObjectId string, or `null` for system events |
+| `actorRole` | role string, or `null` for system events |
+| `fileHash` | 64-hex digest, or `null` when the event references no file |
 | `payload` | canonicalised payload object for the type |
 | `timestamp` | ISO-8601 UTC string of the frozen `timestamp` |
 | `prevHash` | 64-hex previous digest, or `GENESIS` for `seq: 1` |
@@ -199,14 +203,19 @@ event changes its `hash`, which no longer matches the next event's `prevHash`.
 
 ### Appending an event
 
-`appendEvent(shipmentId, type, actor, payload)` runs in a single Mongoose transaction:
+`appendEvent({ shipmentId, eventType, actorId, actorRole, payload, fileHash })`:
 
-1. `$inc` the shipment's `lastEventSeq` and read the new value — this allocates `seq`
-   atomically and is the only allowed way to obtain one.
-2. Read the previous event's `hash` (or `GENESIS` when `seq === 1`).
-3. Compute the digest, insert the `AuditEvent`, and set the shipment's `chainHead` to it.
-4. Commit. A failure rolls back both the event and the sequence increment; the unique
-   index `{ shipment: 1, seq: 1 }` is the backstop if two appends race.
+1. Read the highest existing event for the shipment (`findOne().sort({ seq: -1 })`).
+2. `seq = last.seq + 1` (or `1` for a new chain); `prevHash = last.hash` (or `GENESIS`).
+3. Freeze `timestamp = new Date()`, read it back as `toISOString()`, and compute the
+   digest over that exact value.
+4. Insert the `AuditEvent`. If the unique `{ shipment: 1, seq: 1 }` index rejects the
+   insert because a concurrent append took the slot, re-read and retry (bounded).
+
+No multi-document transaction is used, so the chain works on a standalone MongoDB and
+on `MongoMemoryServer`. The unique index, not a transaction, is what prevents forking.
+When the `Shipment` model lands, the same call also updates its `chainHead` and
+`lastEventSeq` in the same code path.
 
 ### `verifyChain(shipmentId)`
 
@@ -214,8 +223,8 @@ event changes its `hash`, which no longer matches the next event's `prevHash`.
 verifyChain(shipmentId) -> { valid, totalEvents, firstBrokenSeq, reason }
 ```
 
-1. Load the shipment; if missing → `{ valid: false, totalEvents: 0, firstBrokenSeq: null, reason: 'SHIPMENT_NOT_FOUND' }`.
-2. Load its events sorted by `seq` ascending.
+1. Load its events sorted by `seq` ascending. (A missing-shipment check returns
+   `SHIPMENT_NOT_FOUND` once the `Shipment` model exists.)
 3. If empty → `{ valid: false, totalEvents: 0, firstBrokenSeq: null, reason: 'NO_EVENTS' }`.
 4. Walk the events with `expectedSeq = 1`, `prevHash = 'GENESIS'`:
    - `event.seq !== expectedSeq` → break with `reason: 'SEQ_GAP'`, `firstBrokenSeq: expectedSeq`.
@@ -223,7 +232,7 @@ verifyChain(shipmentId) -> { valid, totalEvents, firstBrokenSeq, reason }
    - recomputed digest ≠ `event.hash` → `reason: 'HASH_MISMATCH'`, `firstBrokenSeq: event.seq`.
    - otherwise continue with `prevHash = event.hash`, `expectedSeq += 1`.
 5. After the walk, if the last `hash` ≠ shipment's `chainHead` → `reason: 'CHAIN_HEAD_MISMATCH'`, `firstBrokenSeq: null`.
-6. Return `{ valid: true, totalEvents: <count>, firstBrokenSeq: null, reason: null }`.
+6. Return `{ valid: true, totalEvents: <count>, firstBrokenSeq: null, reason: null, headHash: <last hash> }`.
 
 The function is read-only, never repairs anything, and is reused by `GET
 /api/shipments/:id/verify`, the PDF report, and the public verifier. Unit tests must

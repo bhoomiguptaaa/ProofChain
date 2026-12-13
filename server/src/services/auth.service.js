@@ -19,8 +19,8 @@ function toSafeUser(user) {
 }
 
 /**
- * Creates a user account. The role is always 'user': self-registration can
- * never produce an administrator, regardless of what the caller passes in.
+ * Creates a user account. The role is always 'procurement': self-registration
+ * can never choose its role, and never produces an administrator.
  *
  * @param {{ name: string, email: string, password: string }} input
  * @returns {Promise<object>} safe user
@@ -34,7 +34,7 @@ async function registerUser({ name, email, password }) {
       name: String(name).trim(),
       email: normalizedEmail,
       passwordHash,
-      role: 'user',
+      role: 'procurement',
     });
 
     return toSafeUser(user);

@@ -94,7 +94,7 @@ describe('POST /api/auth/register', () => {
     expect(res.body.user).toMatchObject({
       name: 'Bhoomi Gupta',
       email: 'bhoomi@example.com',
-      role: 'user',
+      role: 'procurement',
     });
     expect(res.body.user.passwordHash).toBeUndefined();
     expect(res.body.token).toBeUndefined();
@@ -106,17 +106,17 @@ describe('POST /api/auth/register', () => {
     expect(cookie).toMatch(/SameSite=Lax/i);
   });
 
-  it('ignores an injected role and keeps the user role', async () => {
+  it('ignores an injected role and keeps the default procurement role', async () => {
     const agent = request.agent(app);
     const res = await agent
       .post('/api/auth/register')
       .send({ ...credentials(), role: 'admin' });
 
     expect(res.status).toBe(201);
-    expect(res.body.user.role).toBe('user');
+    expect(res.body.user.role).toBe('procurement');
 
     const stored = await User.findOne({ email: 'bhoomi@example.com' });
-    expect(stored.role).toBe('user');
+    expect(stored.role).toBe('procurement');
   });
 
   it('rejects a duplicate email with 409 EMAIL_EXISTS', async () => {
@@ -282,7 +282,7 @@ describe('seedAdmin', () => {
       name: 'Plain User',
       email: 'plain@example.com',
       passwordHash: 'hashed-placeholder',
-      role: 'user',
+      role: 'supplier',
     });
 
     await expect(seedAdmin({ ...admin, email: 'plain@example.com' })).rejects.toThrow(
@@ -290,7 +290,7 @@ describe('seedAdmin', () => {
     );
 
     const stored = await User.findOne({ email: 'plain@example.com' });
-    expect(stored.role).toBe('user');
+    expect(stored.role).toBe('supplier');
   });
 
   it('rejects invalid input', async () => {

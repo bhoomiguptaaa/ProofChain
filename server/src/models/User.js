@@ -2,6 +2,8 @@
 
 const mongoose = require('mongoose');
 
+const ROLES = ['procurement', 'warehouse', 'supplier', 'admin'];
+
 const userSchema = new mongoose.Schema(
   {
     name: {
@@ -23,10 +25,15 @@ const userSchema = new mongoose.Schema(
       required: true,
       select: false,
     },
+    /**
+     * Self-registration always produces `procurement`; the other roles are
+     * assigned by an administrator. `admin` is only ever created by the seed
+     * script.
+     */
     role: {
       type: String,
-      enum: ['user', 'admin'],
-      default: 'user',
+      enum: ROLES,
+      default: 'procurement',
     },
     lastLoginAt: {
       type: Date,
@@ -46,4 +53,7 @@ userSchema.set('toJSON', {
   },
 });
 
-module.exports = mongoose.models.User || mongoose.model('User', userSchema);
+const User = mongoose.models.User || mongoose.model('User', userSchema);
+
+module.exports = User;
+module.exports.ROLES = ROLES;
