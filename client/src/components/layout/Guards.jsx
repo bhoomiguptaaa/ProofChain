@@ -26,22 +26,3 @@ export function ProtectedRoute({ children }) {
 
   return children;
 }
-
-/** Requires an admin; everyone else lands on the user dashboard. */
-export function AdminRoute({ children }) {
-  const { user, loading } = useAuth();
-
-  if (loading) {
-    return <SessionLoading />;
-  }
-
-  if (!user) {
-    return <Navigate to="/login" replace />;
-  }
-
-  if (user.role !== 'admin') {
-    return <Navigate to="/dashboard" replace />;
-  }
-
-  return children;
-}

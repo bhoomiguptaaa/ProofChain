@@ -38,17 +38,15 @@ export default function Header() {
                 Home
               </NavLink>
             </li>
+            <li>
+              <NavLink to="/verify" className={navClass}>
+                Verify Proof
+              </NavLink>
+            </li>
             {!loading && user && (
               <li>
                 <NavLink to="/dashboard" className={navClass}>
-                  Dashboard
-                </NavLink>
-              </li>
-            )}
-            {!loading && user && user.role === 'admin' && (
-              <li>
-                <NavLink to="/admin" className={navClass}>
-                  Admin
+                  Shipments
                 </NavLink>
               </li>
             )}
@@ -68,8 +66,13 @@ export default function Header() {
 
             {!loading && user && (
               <>
-                <span className="nav-user">Signed in as {user.name}</span>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={handleLogout}>
+                <span className="nav-user">{user.name}</span>
+                <span className="badge badge-neutral role-badge">{user.role}</span>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={handleLogout}
+                >
                   Log out
                 </button>
               </>

@@ -7,8 +7,8 @@ export default function Footer() {
           cookie-based sessions, and protected user and administrator areas.
         </p>
         <p className="footer-scope">
-          Built with React, Vite, Express and MongoDB. Both dashboards are placeholders in this
-          build.
+          Built with React, Vite, Express and MongoDB. Shipment histories are hash-chained with
+          SHA-256 and can be verified without an account.
         </p>
       </div>
     </footer>

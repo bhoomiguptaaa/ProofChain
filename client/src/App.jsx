@@ -1,34 +1,23 @@
 import { Route, Routes } from 'react-router-dom';
 
 import Layout from './components/layout/Layout';
-import { AdminRoute, ProtectedRoute } from './components/layout/Guards';
+import { ProtectedRoute } from './components/layout/Guards';
 import Home from './pages/Home';
 import Login from './pages/Login';
 import Register from './pages/Register';
+import Dashboard from './pages/Dashboard';
+import PublicVerify from './pages/PublicVerify';
 
-function DashboardPlaceholder() {
+/** Placeholder until Task 4C builds the full shipment detail view. */
+function ShipmentDetailPlaceholder() {
   return (
     <div className="page">
       <div className="container">
         <div className="card state-card">
-          <h1>Dashboard</h1>
+          <h1>Shipment detail</h1>
           <p className="card-text">
-            This is the signed-in user area. Feature pages will replace this placeholder.
-          </p>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function AdminPlaceholder() {
-  return (
-    <div className="page">
-      <div className="container">
-        <div className="card state-card">
-          <h1>Admin</h1>
-          <p className="card-text">
-            This is the administrator area. Administrative tools will replace this placeholder.
+            The timeline, reconciliation, evidence, and dispute views for this shipment are
+            coming next.
           </p>
         </div>
       </div>
@@ -54,6 +43,8 @@ export default function App() {
     <Layout>
       <Routes>
         <Route path="/" element={<Home />} />
+        <Route path="/verify" element={<PublicVerify />} />
+        <Route path="/verify/:token" element={<PublicVerify />} />
         <Route path="/login" element={<Login />} />
         <Route path="/register" element={<Register />} />
 
@@ -61,17 +52,17 @@ export default function App() {
           path="/dashboard"
           element={
             <ProtectedRoute>
-              <DashboardPlaceholder />
+              <Dashboard />
             </ProtectedRoute>
           }
         />
 
         <Route
-          path="/admin"
+          path="/shipments/:id"
           element={
-            <AdminRoute>
-              <AdminPlaceholder />
-            </AdminRoute>
+            <ProtectedRoute>
+              <ShipmentDetailPlaceholder />
+            </ProtectedRoute>
           }
         />
 

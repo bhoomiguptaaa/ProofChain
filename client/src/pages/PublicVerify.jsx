@@ -1,0 +1,209 @@
+import { useCallback, useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+
+import { verifyPublicToken } from '../api/verify';
+
+const STATUS_LABELS = {
+  po_created: 'PO created',
+  received: 'Received',
+  disputed: 'Disputed',
+  resolved: 'Resolved',
+  discrepancy_detected: 'Discrepancy detected',
+};
+
+export default function PublicVerify() {
+  const { token: tokenParam } = useParams();
+  const navigate = useNavigate();
+
+  const [token, setToken] = useState(tokenParam || '');
+  const [phase, setPhase] = useState('idle'); // idle | loading | result | notfound | error
+  const [result, setResult] = useState(null);
+  const [error, setError] = useState(null);
+
+  const runVerify = useCallback(async (value) => {
+    setPhase('loading');
+    setResult(null);
+    setError(null);
+
+    try {
+      setResult(await verifyPublicToken(value));
+      setPhase('result');
+    } catch (failure) {
+      if (failure && failure.status === 404) {
+        setPhase('notfound');
+        return;
+      }
+
+      setError(failure);
+      setPhase('error');
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!tokenParam) {
+      return;
+    }
+
+    const trimmed = tokenParam.trim();
+
+    if (!trimmed) {
+      return;
+    }
+
+    setToken(trimmed);
+    runVerify(trimmed);
+  }, [tokenParam, runVerify]);
+
+  function handleSubmit(event) {
+    event.preventDefault();
+
+    const trimmed = token.trim();
+
+    if (!trimmed) {
+      return;
+    }
+
+    if (trimmed === tokenParam) {
+      runVerify(trimmed);
+      return;
+    }
+
+    // Put the token in the URL so the proof is shareable.
+    navigate(`/verify/${encodeURIComponent(trimmed)}`);
+  }
+
+  const statusLabel = result
+    ? STATUS_LABELS[result.status] || result.status
+    : '';
+
+  // A broken chain never yields a head hash, so distinguishing "no events
+  // yet" from "could not be recomputed" matters for the reader.
+  const headHashLabel = result
+    ? result.headHash ||
+      (result.valid ? '— (no events yet)' : 'Not recomputed — chain broken')
+    : '';
+
+  return (
+    <div className="page">
+      <div className="container">
+        <div className="page-header">
+          <h1>Verify a shipment proof</h1>
+          <p className="text-muted">
+            Paste the verification token from a ProofChain receipt. The chain is recomputed
+            server-side; no account is needed and no pricing, supplier, or evidence data is
+            exposed.
+          </p>
+        </div>
+
+        <form className="card form verify-form" onSubmit={handleSubmit}>
+          <div className="field">
+            <label className="field-label" htmlFor="verify-token">
+              Verification token
+            </label>
+            <input
+              id="verify-token"
+              className="field-input mono"
+              type="text"
+              value={token}
+              onChange={(event) => setToken(event.target.value)}
+              placeholder="e.g. c60a99a8d5734512ee7cdd13493b119e"
+              autoComplete="off"
+              spellCheck="false"
+            />
+            <p className="field-hint">
+              32–64 lowercase hexadecimal characters, printed by the demo seeder or shown to
+              the shipment's participants.
+            </p>
+          </div>
+
+          <div className="form-actions">
+            <button
+              type="submit"
+              className="btn btn-primary"
+              disabled={phase === 'loading' || token.trim() === ''}
+              aria-busy={phase === 'loading'}
+            >
+              {phase === 'loading' ? 'Verifying…' : 'Verify integrity'}
+            </button>
+          </div>
+        </form>
+
+        {phase === 'loading' && (
+          <div className="page-loading" role="status" aria-live="polite">
+            <span className="spinner" aria-hidden="true" />
+            Recomputing the hash chain…
+          </div>
+        )}
+
+        {phase === 'notfound' && (
+          <div className="alert alert-info verify-feedback" role="status">
+            No shipment found for this verification token. Check the token and try again.
+          </div>
+        )}
+
+        {phase === 'error' && (
+          <div className="alert alert-error verify-feedback" role="alert">
+            Could not verify this token: {error ? error.message : 'unknown error'}
+          </div>
+        )}
+
+        {phase === 'result' && result && (
+          <div
+            className={`card verify-result ${
+              result.valid ? 'verify-result--valid' : 'verify-result--broken'
+            }`}
+          >
+            <div className="verify-banner" role="status">
+              {result.valid ? (
+                <>
+                  <span className="verify-icon" aria-hidden="true">
+                    ✓
+                  </span>
+                  Chain valid
+                </>
+              ) : (
+                <>
+                  <span className="verify-icon" aria-hidden="true">
+                    ✕
+                  </span>
+                  Integrity compromised
+                </>
+              )}
+            </div>
+
+            {!result.valid && (
+              <p className="verify-reason">
+                First broken event:{' '}
+                <strong>{result.firstBrokenSeq ?? 'unknown'}</strong> · Reason:{' '}
+                <code>{result.reason || 'UNKNOWN'}</code>
+              </p>
+            )}
+
+            <dl className="verify-meta">
+              <div>
+                <dt>PO number</dt>
+                <dd>{result.poNumber}</dd>
+              </div>
+              <div>
+                <dt>Shipment status</dt>
+                <dd>{statusLabel}</dd>
+              </div>
+              <div>
+                <dt>Chained events</dt>
+                <dd>{result.totalEvents}</dd>
+              </div>
+              <div>
+                <dt>Verified at</dt>
+                <dd>{new Date(result.verifiedAt).toLocaleString()}</dd>
+              </div>
+              <div className="verify-hash">
+                <dt>Head SHA-256 hash</dt>
+                <dd className="mono">{headHashLabel}</dd>
+              </div>
+            </dl>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

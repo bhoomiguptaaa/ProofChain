@@ -1075,3 +1075,267 @@ a:hover {
     grid-template-columns: 1fr 1fr;
   }
 }
+
+/* ProofChain: shipments dashboard --------------------------------------- */
+
+.eyebrow {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-primary-dark);
+}
+
+.role-badge {
+  text-transform: capitalize;
+}
+
+.stat-grid {
+  display: grid;
+  gap: var(--space-4);
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  margin-bottom: var(--space-5);
+}
+
+.stat-card {
+  display: grid;
+  gap: 0.25rem;
+  padding: var(--space-4) var(--space-5);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-left: 3px solid var(--color-border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.stat-card--warning {
+  border-left-color: var(--color-warning);
+}
+
+.stat-card--success {
+  border-left-color: var(--color-success);
+}
+
+.stat-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--color-text-subtle);
+}
+
+.stat-value {
+  font-size: 1.5rem;
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--color-navy);
+  font-variant-numeric: tabular-nums;
+}
+
+.create-panel {
+  margin-bottom: var(--space-5);
+}
+
+.form-grid {
+  display: grid;
+  gap: var(--space-4);
+}
+
+.form-grid.two-col {
+  grid-template-columns: 1fr;
+}
+
+@media (min-width: 720px) {
+  .form-grid.two-col {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+.line-items-heading {
+  margin-top: var(--space-2);
+  font-size: 0.95rem;
+}
+
+.line-item {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: var(--space-3);
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-md);
+}
+
+.form-grid.line-item-grid {
+  grid-template-columns: 1fr;
+}
+
+@media (min-width: 720px) {
+  .form-grid.line-item-grid {
+    grid-template-columns: 1fr 1.4fr 0.7fr 0.8fr;
+    align-items: start;
+  }
+}
+
+.line-item .btn-ghost {
+  justify-self: start;
+}
+
+.table-wrap {
+  overflow-x: auto;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.92rem;
+}
+
+.data-table th {
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-surface-muted);
+  border-bottom: 1px solid var(--color-border);
+  font-size: 0.75rem;
+  letter-spacing: 0.04em;
+  text-align: left;
+  text-transform: uppercase;
+  white-space: nowrap;
+  color: var(--color-text-subtle);
+}
+
+.data-table td {
+  padding: var(--space-3) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  vertical-align: middle;
+}
+
+.data-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.data-table tbody tr:hover {
+  background: var(--color-primary-wash);
+}
+
+.data-table .num {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.table-link {
+  font-weight: 600;
+}
+
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+  word-break: break-all;
+}
+
+/* ProofChain: public verifier ------------------------------------------- */
+
+.verify-form {
+  margin-bottom: var(--space-5);
+}
+
+.verify-feedback {
+  margin-top: var(--space-4);
+}
+
+.verify-result {
+  border-left: 4px solid var(--color-border-strong);
+}
+
+.verify-result--valid {
+  border-left-color: var(--color-success);
+}
+
+.verify-result--broken {
+  border-left-color: var(--color-danger);
+}
+
+.verify-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 1.15rem;
+  font-weight: 700;
+}
+
+.verify-result--valid .verify-banner {
+  color: var(--color-success-strong);
+}
+
+.verify-result--broken .verify-banner {
+  color: var(--color-danger-strong);
+}
+
+.verify-icon {
+  display: inline-grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  color: #ffffff;
+  font-size: 0.9rem;
+}
+
+.verify-result--valid .verify-icon {
+  background: var(--color-success);
+}
+
+.verify-result--broken .verify-icon {
+  background: var(--color-danger);
+}
+
+.verify-reason {
+  margin-top: var(--space-3);
+  font-size: 0.9rem;
+  color: var(--color-danger-strong);
+}
+
+.verify-reason code {
+  padding: 0.1rem 0.35rem;
+  border-radius: var(--radius-sm);
+  background: var(--color-danger-bg);
+}
+
+.verify-meta {
+  display: grid;
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+.verify-meta > div {
+  display: grid;
+  gap: 0.15rem;
+}
+
+.verify-meta dt {
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--color-text-subtle);
+}
+
+.verify-meta dd {
+  margin: 0;
+  color: var(--color-text);
+}
+
+/* The head hash is long, so it gets its own full-width row and a subtle
+   sunken surface that signals "copy this exact value". */
+.verify-hash {
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--color-border);
+}
+
+.verify-hash dd {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-sunken);
+}
