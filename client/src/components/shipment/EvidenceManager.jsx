@@ -1,10 +1,15 @@
 import { useRef, useState } from 'react';
+import { Download, FileText } from 'lucide-react';
 
 import { getEvidenceDownloadUrl, uploadEvidence } from '../../api/evidence';
+import CopyButton from './CopyButton';
 import { formatBytes, formatDateTime, truncateHash } from './helpers';
 
 /** JPEG/PNG/WebP/PDF, matching the server's sniffed allow-list. */
 const ACCEPT = '.jpg,.jpeg,.png,.webp,.pdf';
+
+/** Only these can be shown inline; everything else gets an icon tile. */
+const IMAGE_TYPES = new Set(['image/png', 'image/jpeg', 'image/webp']);
 
 /**
  * Evidence list and uploader. Uploading appends an `EVIDENCE_UPLOADED` event to
@@ -69,48 +74,57 @@ export default function EvidenceManager({ shipmentId, evidence, onUploaded }) {
       {evidence.length === 0 ? (
         <p className="text-muted evidence-empty">No evidence has been attached yet.</p>
       ) : (
-        <div className="table-wrap">
-          <table className="data-table">
-            <thead>
-              <tr>
-                <th scope="col">File</th>
-                <th scope="col">Type</th>
-                <th scope="col">Size</th>
-                <th scope="col">SHA-256</th>
-                <th scope="col">Uploaded</th>
-                <th scope="col">
-                  <span className="visually-hidden">Download</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {evidence.map((item) => (
-                <tr key={item._id}>
-                  <td>
-                    <span className="evidence-name">{item.originalName}</span>
-                    {item.caption && (
-                      <span className="evidence-caption">{item.caption}</span>
-                    )}
-                  </td>
-                  <td className="mono evidence-mime">{item.mimeType}</td>
-                  <td className="num">{formatBytes(item.sizeBytes)}</td>
-                  <td className="mono" title={item.sha256}>
-                    {truncateHash(item.sha256)}
-                  </td>
-                  <td className="evidence-date">{formatDateTime(item.createdAt)}</td>
-                  <td>
-                    <a
-                      className="btn btn-secondary btn-sm"
-                      href={getEvidenceDownloadUrl(item._id)}
-                    >
-                      Download
-                    </a>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
+        <ul className="evidence-grid">
+          {evidence.map((item) => {
+            const url = getEvidenceDownloadUrl(item._id);
+            const isImage = IMAGE_TYPES.has(item.mimeType);
+
+            return (
+              <li className="evidence-item" key={item._id}>
+                <a
+                  className="evidence-thumb"
+                  href={url}
+                  target="_blank"
+                  rel="noreferrer"
+                  title={`Open ${item.originalName} in a new tab`}
+                >
+                  {isImage ? (
+                    <img src={url} alt={item.originalName} loading="lazy" />
+                  ) : (
+                    <span className="evidence-thumb-file">
+                      <FileText aria-hidden="true" />
+                      <span>PDF</span>
+                    </span>
+                  )}
+                </a>
+
+                <div className="evidence-meta">
+                  <span className="evidence-name">{item.originalName}</span>
+                  {item.caption && <span className="evidence-caption">{item.caption}</span>}
+                  <span className="evidence-sub">
+                    {formatBytes(item.sizeBytes)} · {formatDateTime(item.createdAt)}
+                  </span>
+
+                  <div className="evidence-hash-row">
+                    <code className="mono" title={item.sha256}>
+                      {truncateHash(item.sha256)}
+                    </code>
+                    <CopyButton
+                      value={item.sha256}
+                      label={`SHA-256 of ${item.originalName}`}
+                      className="btn btn-ghost btn-sm copy-btn"
+                    />
+                  </div>
+
+                  <a className="btn btn-secondary btn-sm evidence-download" href={url} download>
+                    <Download aria-hidden="true" />
+                    Download
+                  </a>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
       )}
 
       <form className="form evidence-form" onSubmit={handleSubmit} noValidate>

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Check, TriangleAlert } from 'lucide-react';
 
 import { addDisputeComment, updateDisputeStatus } from '../../api/disputes';
 import {
@@ -19,6 +20,22 @@ const STATUS_BADGES = {
   resolved: 'badge-success',
 };
 
+/** The happy path through a dispute; `escalated` sits on the review step. */
+const STEPS = [
+  { key: 'open', label: 'Open' },
+  { key: 'supplier_responded', label: 'Supplier responded' },
+  { key: 'under_review', label: 'Under review' },
+  { key: 'resolved', label: 'Resolved' },
+];
+
+const STEP_INDEX = {
+  open: 0,
+  supplier_responded: 1,
+  under_review: 2,
+  escalated: 2,
+  resolved: 3,
+};
+
 /**
  * Dispute thread. Comments and status changes both append events to the
  * shipment chain, so every action here refreshes the parent's timeline too.
@@ -36,7 +53,7 @@ export default function DisputeRoom({ dispute, canUpdateStatus, onChange }) {
 
   // Resolution detail, only asked for when the next status is `resolved`. The
   // amount starts at the dispute's own exposure so the common case is one click.
-  const [resolutionOutcome, setResolutionOutcome] = useState('settled');
+  const [resolutionOutcome, setResolutionOutcome] = useState('');
   const [resolvedDollars, setResolvedDollars] = useState('');
 
   const resolved = dispute.status === 'resolved';
@@ -49,6 +66,7 @@ export default function DisputeRoom({ dispute, canUpdateStatus, onChange }) {
   }, [dispute._id, exposureDollars]);
 
   const resolving = nextStatus === 'resolved';
+  const activeStep = STEP_INDEX[dispute.status] ?? 0;
 
   async function handleComment(event) {
     event.preventDefault();
@@ -79,11 +97,24 @@ export default function DisputeRoom({ dispute, canUpdateStatus, onChange }) {
     setNotice(null);
     setUpdating(true);
 
-    // Resolution detail is only meaningful on the closing transition; a blank
-    // amount becomes null so the server records "no money settled".
+    // Resolution detail is only meaningful on the closing transition, and both
+    // fields are required there: an outcome without an amount (or the reverse)
+    // leaves the record ambiguous.
     const cents = resolving ? dollarsToCents(resolvedDollars) : undefined;
 
-    if (resolving && cents !== null && cents < 0) {
+    if (resolving && !resolutionOutcome) {
+      setStatusError({ message: 'Choose a resolution outcome before resolving.' });
+      setUpdating(false);
+      return;
+    }
+
+    if (resolving && (cents === null || resolvedDollars.trim() === '')) {
+      setStatusError({ message: 'Enter the settled amount in dollars (0 or more).' });
+      setUpdating(false);
+      return;
+    }
+
+    if (resolving && cents < 0) {
       setStatusError({ message: 'Enter a settled amount of 0 or more.' });
       setUpdating(false);
       return;
@@ -134,6 +165,29 @@ export default function DisputeRoom({ dispute, canUpdateStatus, onChange }) {
         </span>
       </div>
 
+      <ol className="stepper" aria-label="Dispute progress">
+        {STEPS.map((step, index) => {
+          const state =
+            index < activeStep ? 'is-done' : index === activeStep ? 'is-active' : '';
+
+          return (
+            <li className={`stepper-step ${state}`.trim()} key={step.key}>
+              <span className="stepper-dot" aria-hidden="true">
+                {index < activeStep ? <Check /> : index + 1}
+              </span>
+              <span className="stepper-label">{step.label}</span>
+            </li>
+          );
+        })}
+      </ol>
+
+      {dispute.status === 'escalated' && (
+        <p className="dispute-escalated" role="status">
+          <TriangleAlert aria-hidden="true" />
+          This dispute is escalated and needs a decision from procurement.
+        </p>
+      )}
+
       {dispute.summary && <p className="dispute-summary">{dispute.summary}</p>}
 
       <dl className="dispute-facts">
@@ -176,7 +230,7 @@ export default function DisputeRoom({ dispute, canUpdateStatus, onChange }) {
         </div>
       )}
 
-      <h3 className="dispute-heading">Thread</h3>
+      <h3 className="dispute-heading dispute-heading--thread">Thread</h3>
 
       {comments.length === 0 ? (
         <p className="text-muted">No comments yet.</p>
@@ -306,7 +360,9 @@ export default function DisputeRoom({ dispute, canUpdateStatus, onChange }) {
                     className="field-input"
                     value={resolutionOutcome}
                     onChange={(event) => setResolutionOutcome(event.target.value)}
+                    required
                   >
+                    <option value="">Select an outcome…</option>
                     {RESOLUTION_OUTCOME_OPTIONS.map((option) => (
                       <option key={option.value} value={option.value}>
                         {option.label}
@@ -329,10 +385,11 @@ export default function DisputeRoom({ dispute, canUpdateStatus, onChange }) {
                     value={resolvedDollars}
                     onChange={(event) => setResolvedDollars(event.target.value)}
                     placeholder="0.00"
+                    required
                   />
                   <p className="field-hint">
                     Defaults to the {formatMoney(dispute.financialExposureCents)} exposure.
-                    Leave empty if no money changed hands.
+                    Enter 0 if no money changed hands.
                   </p>
                 </div>
               </div>

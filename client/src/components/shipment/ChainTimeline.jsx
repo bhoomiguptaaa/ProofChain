@@ -1,7 +1,58 @@
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
+import {
+  CircleCheck,
+  ClipboardList,
+  FileSignature,
+  Link2,
+  Lock,
+  MessageSquare,
+  MessageSquareWarning,
+  Package,
+  PackageCheck,
+  Paperclip,
+  RefreshCw,
+  ShieldCheck,
+  TriangleAlert,
+  Truck,
+} from 'lucide-react';
 
 import { demoRestoreShipment, demoTamperShipment } from '../../api/shipments';
+import CopyButton from './CopyButton';
 import { formatDateTime, truncateHash } from './helpers';
+
+/**
+ * Event type → dot tone, icon and human label. Tones follow the product's
+ * semantic palette: cobalt for the happy path, amber for discrepancies and
+ * evidence, red for dispute activity, emerald for closure.
+ */
+const EVENT_STYLES = {
+  PO_CREATED: { tone: 'info', icon: ClipboardList, label: 'PO created' },
+  SHIPMENT_CREATED: { tone: 'info', icon: Package, label: 'Shipment created' },
+  SHIPMENT_DISPATCHED: { tone: 'info', icon: Truck, label: 'Shipment dispatched' },
+  SHIPMENT_DELIVERED: { tone: 'info', icon: PackageCheck, label: 'Shipment delivered' },
+  SUPPLIER_CLAIM_RECORDED: {
+    tone: 'info',
+    icon: FileSignature,
+    label: 'Supplier claim recorded',
+  },
+  RECEIPT_RECORDED: { tone: 'info', icon: PackageCheck, label: 'Receipt recorded' },
+  DISCREPANCY_DETECTED: { tone: 'warning', icon: TriangleAlert, label: 'Discrepancy detected' },
+  EVIDENCE_ATTACHED: { tone: 'warning', icon: Paperclip, label: 'Evidence attached' },
+  EVIDENCE_UPLOADED: { tone: 'warning', icon: Paperclip, label: 'Evidence uploaded' },
+  DISPUTE_OPENED: { tone: 'danger', icon: MessageSquareWarning, label: 'Dispute opened' },
+  DISPUTE_COMMENT: { tone: 'danger', icon: MessageSquare, label: 'Dispute comment' },
+  DISPUTE_COMMENTED: { tone: 'danger', icon: MessageSquare, label: 'Dispute comment' },
+  DISPUTE_STATUS_CHANGED: { tone: 'danger', icon: RefreshCw, label: 'Dispute status changed' },
+  STATUS_CHANGED: { tone: 'danger', icon: RefreshCw, label: 'Status changed' },
+  RESOLVED: { tone: 'success', icon: CircleCheck, label: 'Dispute resolved' },
+  SHIPMENT_CLOSED: { tone: 'success', icon: Lock, label: 'Shipment closed' },
+};
+
+const FALLBACK_STYLE = { tone: 'info', icon: Package, label: null };
+
+function styleFor(eventType) {
+  return EVENT_STYLES[eventType] || FALLBACK_STYLE;
+}
 
 /** HMAC verdict for the stored chain head; independent of the chain recompute. */
 function SignatureStatus({ result }) {
@@ -72,6 +123,34 @@ function VerifyBanner({ result }) {
   );
 }
 
+/** Sticky one-line verdict: valid, broken, or not yet checked. */
+function ChainStatus({ verification, eventCount }) {
+  if (!verification) {
+    return (
+      <span className="chain-status chain-status--idle">
+        <ShieldCheck aria-hidden="true" />
+        {eventCount} chained {eventCount === 1 ? 'event' : 'events'} · Unverified
+      </span>
+    );
+  }
+
+  if (verification.valid) {
+    return (
+      <span className="chain-status chain-status--valid">
+        <CircleCheck aria-hidden="true" />
+        Chain valid ✓ · {verification.totalEvents ?? eventCount} events
+      </span>
+    );
+  }
+
+  return (
+    <span className="chain-status chain-status--broken">
+      <TriangleAlert aria-hidden="true" />
+      Broken at #{verification.firstBrokenSeq ?? '?'} · {verification.reason || 'UNKNOWN'}
+    </span>
+  );
+}
+
 /**
  * Chronological audit log plus an on-demand integrity check. Verification is
  * deliberately manual: it is the moment a reader asks "is this still intact?".
@@ -91,6 +170,22 @@ export default function ChainTimeline({
 }) {
   const [demoBusy, setDemoBusy] = useState(null); // 'tamper' | 'restore'
   const [demoNotice, setDemoNotice] = useState(null);
+  // Hashes are the proof, not the story: collapsed until a reader asks for them.
+  const [openHashes, setOpenHashes] = useState(() => new Set());
+
+  function toggleHashes(key) {
+    setOpenHashes((current) => {
+      const next = new Set(current);
+
+      if (next.has(key)) {
+        next.delete(key);
+      } else {
+        next.add(key);
+      }
+
+      return next;
+    });
+  }
 
   async function runDemo(action) {
     setDemoBusy(action);
@@ -135,6 +230,10 @@ export default function ChainTimeline({
 
   return (
     <section className="card chain-card">
+      <div className="chain-status-row">
+        <ChainStatus verification={verification} eventCount={events.length} />
+      </div>
+
       <div className="section-heading-row">
         <div>
           <h2 className="card-title">Hash-chained audit timeline</h2>
@@ -216,46 +315,95 @@ export default function ChainTimeline({
       {events.length === 0 ? (
         <p className="text-muted chain-empty">No audit events have been recorded yet.</p>
       ) : (
-        <ol className="chain-list">
-          {events.map((event) => (
-            <li className="chain-event" key={event._id || event.seq}>
-              <div className="chain-event-head">
-                <span className="chain-seq">#{event.seq}</span>
-                <span className="chain-type">{event.eventType}</span>
-                <span className="badge badge-neutral role-badge">
-                  {event.actorRole || 'system'}
-                </span>
-                <time className="chain-time" dateTime={event.timestamp}>
-                  {formatDateTime(event.timestamp)}
-                </time>
-              </div>
+        <ol className="chain-track">
+          {events.map((event, index) => {
+            const style = styleFor(event.eventType);
+            const Icon = style.icon;
+            const key = event._id || String(event.seq);
+            const showHashes = openHashes.has(key);
 
-              <dl className="chain-hashes">
-                <div>
-                  <dt>prev</dt>
-                  <dd className="mono" title={event.prevHash}>
-                    {event.prevHash === 'GENESIS'
-                      ? 'GENESIS'
-                      : truncateHash(event.prevHash)}
-                  </dd>
-                </div>
-                <div>
-                  <dt>hash</dt>
-                  <dd className="mono" title={event.hash}>
-                    {truncateHash(event.hash)}
-                  </dd>
-                </div>
-                {event.fileHash && (
-                  <div>
-                    <dt>file</dt>
-                    <dd className="mono" title={event.fileHash}>
-                      {truncateHash(event.fileHash)}
-                    </dd>
-                  </div>
+            return (
+              <Fragment key={key}>
+                {index > 0 && (
+                  <li className="chain-link-row" aria-hidden="true">
+                    <Link2 />
+                  </li>
                 )}
-              </dl>
-            </li>
-          ))}
+
+                <li className={`chain-node chain-node--${style.tone}`}>
+                  <span className="chain-dot" aria-hidden="true">
+                    <Icon />
+                  </span>
+
+                  <div className="chain-body">
+                    <div className="chain-event-head">
+                      <span className="chain-seq">#{event.seq}</span>
+                      <span className="chain-type">{style.label || event.eventType}</span>
+                      <span className="badge badge-neutral role-badge">
+                        {event.actorRole || 'system'}
+                      </span>
+                      <time className="chain-time" dateTime={event.timestamp}>
+                        {formatDateTime(event.timestamp)}
+                      </time>
+                    </div>
+
+                    <button
+                      type="button"
+                      className="chain-hash-toggle"
+                      onClick={() => toggleHashes(key)}
+                      aria-expanded={showHashes}
+                    >
+                      {showHashes ? 'Hide hashes' : 'Show hashes'}
+                    </button>
+
+                    {showHashes && (
+                      <dl className="chain-hashes">
+                        <div>
+                          <dt>prev</dt>
+                          <dd className="mono" title={event.prevHash}>
+                            {event.prevHash === 'GENESIS'
+                              ? 'GENESIS'
+                              : truncateHash(event.prevHash)}
+                          </dd>
+                          {event.prevHash !== 'GENESIS' && (
+                            <CopyButton
+                              value={event.prevHash}
+                              label={`previous hash for event ${event.seq}`}
+                              className="btn btn-ghost btn-sm copy-btn"
+                            />
+                          )}
+                        </div>
+                        <div>
+                          <dt>hash</dt>
+                          <dd className="mono" title={event.hash}>
+                            {truncateHash(event.hash)}
+                          </dd>
+                          <CopyButton
+                            value={event.hash}
+                            label={`hash for event ${event.seq}`}
+                            className="btn btn-ghost btn-sm copy-btn"
+                          />
+                        </div>
+                        {event.fileHash && (
+                          <div>
+                            <dt>file</dt>
+                            <dd className="mono" title={event.fileHash}>
+                              {truncateHash(event.fileHash)}
+                            </dd>
+                            <CopyButton
+                              value={event.fileHash}
+                              label={`file hash for event ${event.seq}`}
+                              className="btn btn-ghost btn-sm copy-btn"
+                            />
+                          </div>
+                        )}
+                      </dl>
+                    )}
+                  </div>
+                </li>
+              </Fragment>
+            );
+          })}
         </ol>
       )}
     </section>

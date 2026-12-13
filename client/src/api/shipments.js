@@ -22,6 +22,15 @@ export async function receiveShipment(id, payload) {
   return data;
 }
 
+/**
+ * The supplier's own shipped-quantity declaration, one line per SKU. Admins may
+ * record it on any open shipment; suppliers only on their own (server-enforced).
+ */
+export async function recordSupplierClaim(id, items) {
+  const { data } = await api.patch(`/shipments/${id}/supplier-claim`, { items });
+  return data.shipment;
+}
+
 export async function getTimeline(id) {
   const { data } = await api.get(`/shipments/${id}/timeline`);
   return data.events;

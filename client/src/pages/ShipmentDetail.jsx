@@ -1,5 +1,16 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import {
+  ArrowRight,
+  ClipboardList,
+  ExternalLink,
+  FileJson,
+  FileSignature,
+  FileText,
+  Link2,
+  PackageCheck,
+  TriangleAlert,
+} from 'lucide-react';
 
 import { useAuth } from '../app/AuthContext';
 import { listDisputes } from '../api/disputes';
@@ -10,6 +21,7 @@ import {
   getShipment,
   getTimeline,
   listSuppliers,
+  recordSupplierClaim,
   verifyShipment,
 } from '../api/shipments';
 import ChainTimeline from '../components/shipment/ChainTimeline';
@@ -49,6 +61,121 @@ function PageState({ title, children }) {
   );
 }
 
+/**
+ * Compact inline declaration form. It is a claim, not a receipt: the server
+ * stores it beside the warehouse counts and appends SUPPLIER_CLAIM_RECORDED to
+ * the chain, so "declared 470, received 460" stays a two-party record.
+ */
+function SupplierClaimForm({ shipment, onSaved }) {
+  const [open, setOpen] = useState(false);
+  const [values, setValues] = useState(() =>
+    Object.fromEntries(shipment.items.map((item) => [item.sku, String(item.orderedQty)]))
+  );
+  const [error, setError] = useState(null);
+  const [saving, setSaving] = useState(false);
+
+  function update(sku, value) {
+    setValues((current) => ({ ...current, [sku]: value }));
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+    setError(null);
+
+    const items = [];
+
+    for (const item of shipment.items) {
+      const raw = values[item.sku];
+      const qty = Number(raw);
+
+      if (raw === '' || raw === undefined || !Number.isInteger(qty) || qty < 0) {
+        setError(`Enter a whole number of 0 or more for ${item.sku}.`);
+        return;
+      }
+
+      items.push({ sku: item.sku, supplierDeclaredQty: qty });
+    }
+
+    setSaving(true);
+
+    try {
+      await recordSupplierClaim(shipment._id, items);
+      setOpen(false);
+      onSaved();
+    } catch (failure) {
+      setError(failure.message || 'Could not record the supplier declaration.');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  if (!open) {
+    return (
+      <button
+        type="button"
+        className="btn btn-secondary btn-sm recon-claim-toggle"
+        onClick={() => setOpen(true)}
+        aria-expanded="false"
+      >
+        <FileSignature aria-hidden="true" />
+        Record supplier declared qty
+      </button>
+    );
+  }
+
+  return (
+    <form className="recon-claim-form" onSubmit={handleSubmit} noValidate>
+      <p className="recon-claim-title">
+        <FileSignature aria-hidden="true" />
+        Supplier declared quantities
+      </p>
+      <p className="recon-claim-hint">
+        These are the units the supplier says it shipped. They are recorded on the audit
+        chain and never overwrite the warehouse receipt.
+      </p>
+
+      {error && (
+        <div className="alert alert-error" role="alert">
+          {error}
+        </div>
+      )}
+
+      <div className="recon-claim-rows">
+        {shipment.items.map((item) => (
+          <label className="recon-claim-row" key={item.sku}>
+            <span className="recon-claim-sku mono">{item.sku}</span>
+            <span className="recon-claim-ordered">of {item.orderedQty} ordered</span>
+            <input
+              className="field-input recon-claim-input"
+              type="number"
+              min="0"
+              step="1"
+              inputMode="numeric"
+              value={values[item.sku]}
+              onChange={(event) => update(item.sku, event.target.value)}
+              aria-label={`Declared quantity for ${item.sku}`}
+            />
+          </label>
+        ))}
+      </div>
+
+      <div className="form-actions">
+        <button
+          type="button"
+          className="btn btn-ghost btn-sm"
+          onClick={() => setOpen(false)}
+          disabled={saving}
+        >
+          Cancel
+        </button>
+        <button type="submit" className="btn btn-primary btn-sm" disabled={saving} aria-busy={saving}>
+          {saving ? 'Recording…' : 'Record declaration'}
+        </button>
+      </div>
+    </form>
+  );
+}
+
 export default function ShipmentDetail() {
   const { id } = useParams();
   const { user } = useAuth();
@@ -68,6 +195,7 @@ export default function ShipmentDetail() {
   const [verifyError, setVerifyError] = useState(null);
 
   const [receiptNotice, setReceiptNotice] = useState(null);
+  const [claimNotice, setClaimNotice] = useState(null);
   const [copied, setCopied] = useState(false);
   const [copyError, setCopyError] = useState(null);
 
@@ -164,6 +292,25 @@ export default function ShipmentDetail() {
     [disputes, shipment]
   );
 
+  /** Three-way totals: ordered, supplier-declared (nullable) and received. */
+  const totals = useMemo(() => {
+    const items = (shipment && shipment.items) || [];
+    const sum = (key) =>
+      items.reduce((total, item) => total + (Number(item[key]) || 0), 0);
+
+    const declaredKnown = items.some(
+      (item) => item.supplierDeclaredQty !== null && item.supplierDeclaredQty !== undefined
+    );
+
+    return {
+      ordered: sum('orderedQty'),
+      declared: declaredKnown ? sum('supplierDeclaredQty') : null,
+      received: sum('receivedQty'),
+      missing: sum('missingQty'),
+      damaged: sum('damagedQty'),
+    };
+  }, [shipment]);
+
   async function handleVerify() {
     setVerifying(true);
     setVerifyError(null);
@@ -190,6 +337,12 @@ export default function ShipmentDetail() {
     );
 
     // The chain moved: any earlier verdict is about a different chain state.
+    setVerification(null);
+    await loadAll({ silent: true });
+  }
+
+  async function handleClaimSaved() {
+    setClaimNotice('Supplier declaration recorded and appended to the audit chain.');
     setVerification(null);
     await loadAll({ silent: true });
   }
@@ -259,6 +412,16 @@ export default function ShipmentDetail() {
 
   const canUpdateDispute = user && (user.role === 'procurement' || user.role === 'admin');
   const verifyUrl = `/verify/${shipment.publicVerifyToken}`;
+  const verifyAbsoluteUrl = `${window.location.origin}${verifyUrl}`;
+
+  const hasDiscrepancy = totals.missing + totals.damaged > 0;
+  const receivedPending = shipment.status === 'po_created';
+
+  const canClaim =
+    user &&
+    (user.role === 'supplier' || user.role === 'admin') &&
+    shipment.status !== 'resolved' &&
+    totals.declared === null;
 
   return (
     <div className="page">
@@ -288,14 +451,102 @@ export default function ShipmentDetail() {
           </div>
 
           <div className="shipment-header-actions">
-            <a className="btn btn-secondary" href={getReportPdfUrl(shipment._id)}>
+            <a className="btn btn-primary" href={getReportPdfUrl(shipment._id)}>
+              <FileText aria-hidden="true" />
               Download PDF report
             </a>
             <a className="btn btn-secondary" href={getReceiptUrl(shipment._id)}>
+              <FileJson aria-hidden="true" />
               Download signed receipt (JSON)
             </a>
           </div>
         </header>
+
+        <section className="recon-hero" aria-labelledby="recon-hero-title">
+          <div className="recon-hero-head">
+            <div>
+              <h2 className="recon-hero-title" id="recon-hero-title">
+                Three-way reconciliation
+              </h2>
+              <p className="recon-hero-sub">
+                What was ordered, what the supplier declared, and what the warehouse actually
+                counted.
+              </p>
+            </div>
+            <span className="recon-hero-tag mono">{shipment.poNumber}</span>
+          </div>
+
+          <div className="recon-flow">
+            <div className="recon-metric">
+              <span className="recon-metric-label">
+                <ClipboardList aria-hidden="true" />
+                Ordered
+              </span>
+              <span className="recon-metric-value">{totals.ordered}</span>
+              <span className="recon-metric-unit">units</span>
+            </div>
+
+            <ArrowRight className="recon-arrow" aria-hidden="true" />
+
+            <div className={`recon-metric ${totals.declared === null ? 'is-empty' : ''}`}>
+              <span className="recon-metric-label">
+                <FileSignature aria-hidden="true" />
+                Supplier declared
+              </span>
+              <span className="recon-metric-value">
+                {totals.declared === null ? '—' : totals.declared}
+              </span>
+              <span className="recon-metric-unit">
+                {totals.declared === null ? 'not yet declared' : 'units'}
+              </span>
+            </div>
+
+            <ArrowRight className="recon-arrow" aria-hidden="true" />
+
+            <div className={`recon-metric ${receivedPending ? 'is-empty' : ''}`}>
+              <span className="recon-metric-label">
+                <PackageCheck aria-hidden="true" />
+                Warehouse received
+              </span>
+              <span className="recon-metric-value">
+                {receivedPending ? 'Pending' : totals.received}
+              </span>
+              <span className="recon-metric-unit">
+                {receivedPending ? 'awaiting receipt' : 'units'}
+              </span>
+            </div>
+          </div>
+
+          <div
+            className={`recon-callout ${
+              hasDiscrepancy ? 'recon-callout--warn' : 'recon-callout--ok'
+            }`}
+            role="status"
+          >
+            {hasDiscrepancy ? (
+              <>
+                <TriangleAlert aria-hidden="true" />
+                <span>
+                  <strong>{totals.missing}</strong> missing ·{' '}
+                  <strong>{totals.damaged}</strong> damaged ·{' '}
+                  <strong>{formatMoney(shipment.financialExposureCents)}</strong> exposure
+                </span>
+              </>
+            ) : (
+              <>
+                <PackageCheck aria-hidden="true" />
+                <span>
+                  Clean delivery · <strong>{formatMoney(shipment.financialExposureCents)}</strong>{' '}
+                  exposure
+                </span>
+              </>
+            )}
+          </div>
+
+          {canClaim && (
+            <SupplierClaimForm shipment={shipment} onSaved={handleClaimSaved} />
+          )}
+        </section>
 
         <dl className="shipment-facts">
           <div>
@@ -320,33 +571,36 @@ export default function ShipmentDetail() {
           </div>
         )}
 
-        <section className="card proof-card">
-          <div>
-            <h2 className="card-title">Public proof link</h2>
-            <p className="card-text">
-              Share this with anyone who needs to confirm the delivery record. No account is
-              needed, and no pricing, supplier, or evidence data is exposed.
-            </p>
+        {claimNotice && (
+          <div className="alert alert-success shipment-notice" role="status">
+            {claimNotice}
           </div>
+        )}
 
-          <code className="mono proof-url">{verifyUrl}</code>
-
-          <div className="proof-actions">
+        <section className="proof-bar" aria-label="Public proof link">
+          <span className="proof-bar-label">
+            <Link2 aria-hidden="true" />
+            Public proof
+          </span>
+          <code className="mono proof-bar-url" title={verifyAbsoluteUrl}>
+            {verifyAbsoluteUrl}
+          </code>
+          <div className="proof-bar-actions">
             <a
-              className="btn btn-secondary btn-sm"
+              className="btn btn-ghost btn-sm"
               href={verifyUrl}
               target="_blank"
               rel="noreferrer"
             >
-              Open proof page
+              <ExternalLink aria-hidden="true" />
+              Open
             </a>
             <button type="button" className="btn btn-ghost btn-sm" onClick={handleCopyLink}>
-              {copied ? 'Copied ✓' : 'Copy link'}
+              {copied ? 'Copied ✓' : 'Copy'}
             </button>
           </div>
-
           {copyError && (
-            <p className="field-error" role="alert">
+            <p className="field-error proof-bar-error" role="alert">
               {copyError}
             </p>
           )}
@@ -371,6 +625,7 @@ export default function ShipmentDetail() {
                   <th scope="col">Item name</th>
                   <th scope="col">Unit price</th>
                   <th scope="col">Ordered</th>
+                  <th scope="col">Declared</th>
                   <th scope="col">Received</th>
                   <th scope="col">Damaged</th>
                   <th scope="col">Missing</th>
@@ -384,6 +639,12 @@ export default function ShipmentDetail() {
                     <td>{item.name}</td>
                     <td className="num">{formatMoney(item.unitPriceCents)}</td>
                     <td className="num">{item.orderedQty}</td>
+                    <td className="num">
+                      {item.supplierDeclaredQty === null ||
+                      item.supplierDeclaredQty === undefined
+                        ? '—'
+                        : item.supplierDeclaredQty}
+                    </td>
                     <td className="num">{item.receivedQty ?? 0}</td>
                     <td className="num">{item.damagedQty ?? 0}</td>
                     <td className="num">{item.missingQty ?? 0}</td>

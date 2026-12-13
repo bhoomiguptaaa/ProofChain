@@ -1732,7 +1732,15 @@ a:hover {
 }
 
 .dispute-readonly {
+  width: 100%;
+  box-sizing: border-box;
   margin-top: var(--space-4);
+}
+
+/* The stat row ends flush with the card edge; the thread heading needs its own
+   vertical gap instead of relying on the previous element's margin. */
+.dispute-heading--thread {
+  margin: var(--space-5) 0 var(--space-3);
 }
 
 /* ProofChain: reconciliation banner -------------------------------------- */
@@ -1904,6 +1912,8 @@ a:hover {
 .resolution-summary {
   display: grid;
   gap: var(--space-3);
+  width: 100%;
+  box-sizing: border-box;
   margin: var(--space-4) 0 var(--space-5);
   padding: var(--space-4);
   background: var(--color-success-bg);
@@ -2479,4 +2489,665 @@ a:hover {
   height: 16px;
   margin-top: 0.15rem;
   color: var(--color-primary);
+}
+
+/* ProofChain: three-way reconciliation hero ------------------------------ */
+
+.recon-hero {
+  display: grid;
+  gap: var(--space-4);
+  margin-bottom: var(--space-5);
+  padding: var(--space-5);
+  background: linear-gradient(180deg, var(--color-surface), var(--color-surface-muted));
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+}
+
+.recon-hero-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+}
+
+.recon-hero-title {
+  margin: 0;
+  font-size: 1.15rem;
+  color: var(--color-navy);
+}
+
+.recon-hero-sub {
+  margin: 0.2rem 0 0;
+  font-size: 0.9rem;
+  color: var(--color-text-muted);
+}
+
+.recon-hero-tag {
+  padding: 0.25rem 0.6rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  font-size: 0.78rem;
+  color: var(--color-text-muted);
+}
+
+.recon-flow {
+  display: grid;
+  gap: var(--space-2);
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.recon-metric {
+  display: grid;
+  gap: 0.15rem;
+  padding: var(--space-4);
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.recon-metric-label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--color-text-subtle);
+}
+
+.recon-metric-label svg {
+  width: 15px;
+  height: 15px;
+  color: var(--color-primary);
+}
+
+.recon-metric-value {
+  font-size: 1.8rem;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--color-navy);
+  font-variant-numeric: tabular-nums;
+}
+
+.recon-metric.is-empty .recon-metric-value {
+  font-size: 1.35rem;
+  color: var(--color-text-subtle);
+}
+
+.recon-metric-unit {
+  font-size: 0.78rem;
+  color: var(--color-text-subtle);
+}
+
+.recon-arrow {
+  width: 20px;
+  height: 20px;
+  justify-self: center;
+  color: var(--color-border-strong);
+}
+
+.recon-callout {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0.6rem 0.85rem;
+  border-radius: var(--radius-md);
+  font-size: 0.92rem;
+}
+
+.recon-callout svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+}
+
+.recon-callout--warn {
+  background: var(--color-warning-bg);
+  border: 1px solid var(--color-warning-border);
+  color: var(--color-warning-strong);
+}
+
+.recon-callout--ok {
+  background: var(--color-success-bg);
+  border: 1px solid var(--color-success-border);
+  color: var(--color-success-strong);
+}
+
+@media (min-width: 760px) {
+  .recon-flow {
+    grid-template-columns:
+      minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: center;
+  }
+}
+
+@media (max-width: 759px) {
+  .recon-arrow {
+    transform: rotate(90deg);
+  }
+}
+
+/* Supplier declaration form */
+
+.recon-claim-toggle {
+  justify-self: start;
+}
+
+.recon-claim-form {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  background: var(--color-primary-wash);
+  border: 1px dashed var(--color-border-strong);
+  border-radius: var(--radius-md);
+}
+
+.recon-claim-title {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: var(--color-navy);
+}
+
+.recon-claim-title svg {
+  width: 16px;
+  height: 16px;
+  color: var(--color-primary);
+}
+
+.recon-claim-hint {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--color-text-muted);
+}
+
+.recon-claim-rows {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.recon-claim-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto 6rem;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.recon-claim-sku {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--color-navy);
+  overflow-wrap: anywhere;
+}
+
+.recon-claim-ordered {
+  font-size: 0.78rem;
+  color: var(--color-text-subtle);
+  white-space: nowrap;
+}
+
+.recon-claim-input {
+  padding: 0.35rem 0.5rem;
+}
+
+@media (max-width: 560px) {
+  .recon-claim-row {
+    grid-template-columns: minmax(0, 1fr) 6rem;
+  }
+
+  .recon-claim-ordered {
+    grid-column: 1 / -1;
+  }
+}
+
+/* ProofChain: compact public proof bar ----------------------------------- */
+
+.proof-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+  margin-bottom: var(--space-5);
+  padding: 0.55rem 0.85rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+}
+
+.proof-bar-label {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--color-text-subtle);
+  white-space: nowrap;
+}
+
+.proof-bar-label svg {
+  width: 15px;
+  height: 15px;
+  color: var(--color-primary);
+}
+
+.proof-bar-url {
+  flex: 1 1 16rem;
+  min-width: 0;
+  padding: 0.3rem 0.5rem;
+  background: var(--color-surface-sunken);
+  border-radius: var(--radius-sm);
+  font-size: 0.82rem;
+  color: var(--color-primary-dark);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.proof-bar-actions {
+  display: flex;
+  gap: var(--space-1);
+  margin-left: auto;
+}
+
+.proof-bar-error {
+  flex-basis: 100%;
+  margin: 0;
+}
+
+/* ProofChain: connected chain timeline ------------------------------------ */
+
+.chain-status-row {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  margin-bottom: var(--space-2);
+  padding-bottom: var(--space-3);
+  background: var(--color-surface);
+}
+
+.chain-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.3rem 0.7rem;
+  border-radius: var(--radius-pill);
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+
+.chain-status svg {
+  width: 15px;
+  height: 15px;
+}
+
+.chain-status--idle {
+  background: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
+  color: var(--color-text-subtle);
+}
+
+.chain-status--valid {
+  background: var(--color-success-bg);
+  border: 1px solid var(--color-success-border);
+  color: var(--color-success-strong);
+}
+
+.chain-status--broken {
+  background: var(--color-danger-bg);
+  border: 1px solid var(--color-danger-border);
+  color: var(--color-danger-strong);
+}
+
+.chain-track {
+  position: relative;
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* One continuous spine behind every dot; the dots mask it where they sit. */
+.chain-track::before {
+  content: '';
+  position: absolute;
+  left: 16px;
+  top: 18px;
+  bottom: 18px;
+  width: 2px;
+  background: var(--color-border);
+}
+
+.chain-node {
+  position: relative;
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr);
+  gap: var(--space-3);
+  padding-bottom: var(--space-2);
+}
+
+.chain-node:last-child {
+  padding-bottom: 0;
+}
+
+.chain-dot {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border: 2px solid var(--color-border-strong);
+  border-radius: 50%;
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+}
+
+.chain-dot svg {
+  width: 16px;
+  height: 16px;
+}
+
+.chain-node--info .chain-dot {
+  border-color: var(--color-primary);
+  background: var(--color-primary-wash);
+  color: var(--color-primary);
+}
+
+.chain-node--warning .chain-dot {
+  border-color: var(--color-warning);
+  background: var(--color-warning-bg);
+  color: var(--color-warning-strong);
+}
+
+.chain-node--danger .chain-dot {
+  border-color: var(--color-danger);
+  background: var(--color-danger-bg);
+  color: var(--color-danger-strong);
+}
+
+.chain-node--success .chain-dot {
+  border-color: var(--color-success);
+  background: var(--color-success-bg);
+  color: var(--color-success-strong);
+}
+
+.chain-body {
+  min-width: 0;
+  padding: 0.4rem 0 var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.chain-node:last-child .chain-body {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+
+.chain-link-row {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 22px;
+  margin-bottom: var(--space-1);
+  list-style: none;
+  color: var(--color-text-subtle);
+}
+
+.chain-link-row svg {
+  width: 14px;
+  height: 14px;
+  padding: 2px;
+  box-sizing: content-box;
+  background: var(--color-surface);
+}
+
+.chain-hash-toggle {
+  margin-top: 0.35rem;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--color-primary-dark);
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.chain-hashes {
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  background: var(--color-surface-sunken);
+  border-radius: var(--radius-sm);
+}
+
+.chain-hashes > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.copy-btn {
+  padding: 0.1rem 0.45rem;
+  font-size: 0.74rem;
+}
+
+.copy-btn svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* ProofChain: dispute status stepper -------------------------------------- */
+
+.stepper {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.stepper-step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.35rem;
+}
+
+.stepper-step::before {
+  content: '';
+  position: absolute;
+  top: 13px;
+  left: 30px;
+  right: -6px;
+  height: 2px;
+  background: var(--color-border);
+}
+
+.stepper-step:last-child::before {
+  display: none;
+}
+
+.stepper-step.is-done::before {
+  background: var(--color-success);
+}
+
+.stepper-dot {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  border: 2px solid var(--color-border-strong);
+  border-radius: 50%;
+  background: var(--color-surface);
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--color-text-subtle);
+}
+
+.stepper-dot svg {
+  width: 14px;
+  height: 14px;
+}
+
+.stepper-step.is-done .stepper-dot {
+  border-color: var(--color-success);
+  background: var(--color-success);
+  color: #ffffff;
+}
+
+.stepper-step.is-active .stepper-dot {
+  border-color: var(--color-primary);
+  background: var(--color-primary);
+  color: #ffffff;
+  box-shadow: 0 0 0 4px rgba(37, 99, 235, 0.15);
+}
+
+.stepper-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--color-text-subtle);
+}
+
+.stepper-step.is-done .stepper-label {
+  color: var(--color-success-strong);
+}
+
+.stepper-step.is-active .stepper-label {
+  color: var(--color-navy);
+}
+
+.dispute-escalated {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-3) 0 0;
+  padding: 0.5rem 0.75rem;
+  background: var(--color-danger-bg);
+  border: 1px solid var(--color-danger-border);
+  border-radius: var(--radius-sm);
+  color: var(--color-danger-strong);
+  font-size: 0.88rem;
+}
+
+.dispute-escalated svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+@media (max-width: 640px) {
+  .stepper {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: var(--space-3);
+  }
+
+  .stepper-step::before {
+    display: none;
+  }
+}
+
+/* ProofChain: evidence thumbnails ----------------------------------------- */
+
+.evidence-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: var(--space-4);
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  list-style: none;
+}
+
+.evidence-item {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  background: var(--color-surface-muted);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+}
+
+.evidence-thumb {
+  display: block;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  background: var(--color-surface-sunken);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.evidence-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.evidence-thumb-file {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.4rem;
+  height: 100%;
+  color: var(--color-danger);
+  font-size: 0.78rem;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+}
+
+.evidence-thumb-file svg {
+  width: 34px;
+  height: 34px;
+}
+
+.evidence-meta {
+  display: grid;
+  gap: 0.3rem;
+  min-width: 0;
+}
+
+.evidence-sub {
+  font-size: 0.78rem;
+  color: var(--color-text-subtle);
+}
+
+.evidence-hash-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: 0.25rem 0.4rem;
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+}
+
+.evidence-hash-row code {
+  min-width: 0;
+  font-size: 0.74rem;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.evidence-download {
+  justify-self: start;
 }
