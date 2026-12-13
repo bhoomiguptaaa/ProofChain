@@ -1,5 +1,7 @@
 # ProofChain
 
+![CI](https://github.com/bhoomiguptaaa/ProofChain/actions/workflows/ci.yml/badge.svg)
+
 ## Overview
 
 **Tamper-evident shipment delivery tracking.** ProofChain turns a purchase order, its warehouse
@@ -29,6 +31,11 @@ without an account.
 | **Evidence with hashed bytes** | JPEG/PNG/WebP/PDF uploads are sniffed by magic bytes, capped at 5 MB, SHA-256 hashed, and bound to an `EVIDENCE_UPLOADED` chain event. |
 | **Dispute Collaboration Room + PDF Report** | Comment thread and status workflow (`open`, `supplier_responded`, `under_review`, `escalated`, `resolved`) — both recorded on the chain. Download a discrepancy report as `proofchain-<po>-report.pdf`. |
 | **Public Proof Verifier** | `/verify` and `/verify/:token` need no session: paste a token and get a green *Chain valid* or red *Integrity compromised* card with PO number, status, event count, head hash and verification time. No prices, suppliers, comments or evidence are exposed. |
+| **Three-way reconciliation hero** | The shipment page leads with **Ordered → Declared → Received**, so the supplier's declaration, the warehouse's count and the PO quantity are compared side by side with a plain-language callout pill. |
+| **Signed chain heads & JSON receipt** | Each shipment's head is sealed with an **HMAC-SHA256** signature the server can re-check, and the proof can be downloaded as a signed JSON receipt alongside the PDF report. |
+| **Structured supplier claims** | `PATCH /shipments/:id/supplier-claim` records a supplier's own per-SKU declaration as `SUPPLIER_CLAIM_RECORDED` instead of overwriting the warehouse's counts. |
+| **Tamper demo controls** | Admin/procurement can break or repair a single event without recomputing its hash, then watch **Verify Chain** flip between *valid* and `Broken at #n · HASH_MISMATCH`. |
+| **1-click demo login** | The sign-in page can drop you straight into any of the four seeded roles; no credentials to type while demoing. |
 
 ---
 
@@ -139,7 +146,7 @@ of which **460 received**, **10 damaged**, **40 missing** — `(40 + 10) × $10.
 ## Testing & Verification
 
 ```bash
-# Backend: 8 Jest suites, 98 tests, run serially against an in-memory MongoDB
+# Backend: 10 Jest suites, 116 tests, run serially against an in-memory MongoDB
 cd server && npm test
 
 # Frontend: production build
