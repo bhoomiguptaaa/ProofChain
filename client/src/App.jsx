@@ -7,23 +7,7 @@ import Login from './pages/Login';
 import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
 import PublicVerify from './pages/PublicVerify';
-
-/** Placeholder until Task 4C builds the full shipment detail view. */
-function ShipmentDetailPlaceholder() {
-  return (
-    <div className="page">
-      <div className="container">
-        <div className="card state-card">
-          <h1>Shipment detail</h1>
-          <p className="card-text">
-            The timeline, reconciliation, evidence, and dispute views for this shipment are
-            coming next.
-          </p>
-        </div>
-      </div>
-    </div>
-  );
-}
+import ShipmentDetail from './pages/ShipmentDetail';
 
 function NotFound() {
   return (
@@ -61,7 +45,7 @@ export default function App() {
           path="/shipments/:id"
           element={
             <ProtectedRoute>
-              <ShipmentDetailPlaceholder />
+              <ShipmentDetail />
             </ProtectedRoute>
           }
         />
