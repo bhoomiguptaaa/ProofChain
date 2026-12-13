@@ -136,7 +136,7 @@ async function deleteShipmentsByPoNumbers(poNumbers) {
 
   const shipmentIds = existing.map((shipment) => shipment._id);
   const evidenceDocs = await Evidence.find({ shipment: { $in: shipmentIds } })
-    .select('storagePath')
+    .select('+storagePath')
     .lean();
 
   await Promise.all([
@@ -181,7 +181,12 @@ async function needsDemoReset(
   }
 
   if (minEvidenceCount > 0) {
-    const evidenceCount = await Evidence.countDocuments({ shipment: shipment._id });
+    // Legacy rows without an in-DB Buffer must be recreated so images load on
+    // stateless hosts that lack persistent disk.
+    const evidenceCount = await Evidence.countDocuments({
+      shipment: shipment._id,
+      data: { $exists: true, $ne: null },
+    });
 
     if (evidenceCount < minEvidenceCount) {
       return true;
@@ -738,7 +743,7 @@ function printSummary(summary) {
   const disputed = summary.shipments.find((shipment) => shipment.disputeStatus);
 
   console.log('');
-  console.log(`[seed] Evidence: ${evidenceTotal} file(s) in the uploads directory`);
+  console.log(`[seed] Evidence: ${evidenceTotal} file(s) stored in MongoDB`);
 
   for (const shipment of summary.shipments) {
     if (shipment.evidenceCount > 0) {

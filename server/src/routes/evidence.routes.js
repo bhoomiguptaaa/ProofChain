@@ -43,6 +43,7 @@ function createEvidenceRouter(config) {
   const controller = createEvidenceController();
 
   router.get('/:id/download', requireAuth(config), controller.download);
+  router.get('/:id/file', requireAuth(config), controller.download);
 
   return router;
 }

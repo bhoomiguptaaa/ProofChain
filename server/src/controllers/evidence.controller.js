@@ -44,7 +44,7 @@ function createEvidenceController() {
     }),
 
     download: asyncHandler(async (req, res, next) => {
-      const { evidence, absolutePath } = await getEvidenceFile(
+      const { evidence, data, absolutePath } = await getEvidenceFile(
         req.user,
         req.params.id
       );
@@ -55,6 +55,11 @@ function createEvidenceController() {
         `attachment; filename="${headerSafeName(evidence.originalName)}"`
       );
       res.setHeader('X-Content-Type-Options', 'nosniff');
+
+      if (data) {
+        res.setHeader('Content-Length', data.length);
+        return res.status(200).send(data);
+      }
 
       return res.sendFile(absolutePath, (err) => {
         if (err && !res.headersSent) {

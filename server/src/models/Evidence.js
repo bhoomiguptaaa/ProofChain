@@ -13,12 +13,13 @@ const HASH_PATTERN = /^[0-9a-f]{64}$/;
 const MAX_FILE_BYTES = 5 * 1024 * 1024;
 
 /**
- * Metadata for one uploaded file. The bytes live on disk; this document binds
- * them to a shipment and to the `EVIDENCE_UPLOADED` audit event whose digest
- * covers `sha256`, so the chain commits to the exact file content.
+ * Metadata and bytes for one uploaded file. Bytes are stored directly on the
+ * document as a Buffer (`select: false` so list queries stay lightweight),
+ * binding the file to a shipment and to the `EVIDENCE_UPLOADED` audit event
+ * whose digest covers `sha256`.
  *
- * `storagePath` is kept server-side only (see `toJSON`): it is a filename
- * relative to the upload root, never an absolute path from the client.
+ * `storagePath` is retained as an optional legacy field for rows created when
+ * files lived on disk; neither `data` nor `storagePath` is ever exposed in JSON.
  */
 const evidenceSchema = new mongoose.Schema(
   {
@@ -54,10 +55,17 @@ const evidenceSchema = new mongoose.Schema(
         message: 'sizeBytes must be an integer',
       },
     },
-    /** Filename under the upload root. Never exposed through the API. */
+    /** Raw file bytes stored in MongoDB; omitted from default projections. */
+    data: {
+      type: Buffer,
+      required: true,
+      select: false,
+    },
+    /** Legacy disk filename, kept optional for backwards-compatible reads. */
     storagePath: {
       type: String,
-      required: true,
+      default: null,
+      select: false,
     },
     sha256: {
       type: String,
@@ -84,6 +92,7 @@ evidenceSchema.index({ sha256: 1 });
 
 evidenceSchema.set('toJSON', {
   transform(doc, ret) {
+    delete ret.data;
     delete ret.storagePath;
     delete ret.__v;
     return ret;

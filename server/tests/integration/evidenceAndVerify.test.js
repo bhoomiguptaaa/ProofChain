@@ -192,8 +192,12 @@ describe('POST /api/shipments/:id/evidence', () => {
       caption: 'Pickup photo',
     });
     expect(res.body.evidence.auditEvent).toBeTruthy();
-    // Internal storage detail must never be serialised.
+    // Internal storage details must never be serialised.
+    expect(res.body.evidence.data).toBeUndefined();
     expect(res.body.evidence.storagePath).toBeUndefined();
+
+    const storedEvidence = await Evidence.findById(res.body.evidence._id).select('+data');
+    expect(Buffer.compare(storedEvidence.data, PNG_BYTES)).toBe(0);
 
     const timeline = await actors.supplierAClient.agent.get(
       `/api/shipments/${shipmentId}/timeline`
@@ -290,6 +294,7 @@ describe('POST /api/shipments/:id/evidence', () => {
 
     expect(res.status).toBe(200);
     expect(res.body.evidence).toHaveLength(2);
+    expect(res.body.evidence[0].data).toBeUndefined();
     expect(res.body.evidence.map((item) => item.originalName).sort()).toEqual([
       'one.png',
       'two.pdf',
