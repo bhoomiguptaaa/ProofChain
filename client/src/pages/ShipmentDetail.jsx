@@ -5,6 +5,7 @@ import { useAuth } from '../app/AuthContext';
 import { listDisputes } from '../api/disputes';
 import { listEvidence } from '../api/evidence';
 import {
+  getReceiptUrl,
   getReportPdfUrl,
   getShipment,
   getTimeline,
@@ -271,6 +272,14 @@ export default function ShipmentDetail() {
             <div className="shipment-title-row">
               <h1>{shipment.poNumber}</h1>
               <StatusBadge status={shipment.status} />
+              {shipment.chainHeadSignature && (
+                <span
+                  className="badge badge-success signed-badge"
+                  title={`chainHeadSignature ${shipment.chainHeadSignature}`}
+                >
+                  HMAC-SHA256 signed
+                </span>
+              )}
             </div>
             <p className="text-muted shipment-head-sub">
               Supplier <strong>{supplierName}</strong> · Created{' '}
@@ -278,9 +287,14 @@ export default function ShipmentDetail() {
             </p>
           </div>
 
-          <a className="btn btn-secondary" href={getReportPdfUrl(shipment._id)}>
-            Download PDF report
-          </a>
+          <div className="shipment-header-actions">
+            <a className="btn btn-secondary" href={getReportPdfUrl(shipment._id)}>
+              Download PDF report
+            </a>
+            <a className="btn btn-secondary" href={getReceiptUrl(shipment._id)}>
+              Download signed receipt (JSON)
+            </a>
+          </div>
         </header>
 
         <dl className="shipment-facts">
@@ -385,6 +399,8 @@ export default function ShipmentDetail() {
 
         <ChainTimeline
           events={timeline}
+          shipmentId={shipment._id}
+          canDemo={Boolean(canUpdateDispute)}
           verification={verification}
           verifying={verifying}
           verifyError={verifyError}

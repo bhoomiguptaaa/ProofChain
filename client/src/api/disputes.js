@@ -15,7 +15,29 @@ export async function addDisputeComment(id, message) {
   return data.dispute;
 }
 
-export async function updateDisputeStatus(id, { status, note }) {
-  const { data } = await api.patch(`/disputes/${id}/status`, { status, note });
+/**
+ * Status change, plus the optional resolution detail the server records when
+ * the new status is `resolved`. Omitted keys are left out of the request so a
+ * plain status change stays a plain status change.
+ */
+export async function updateDisputeStatus(
+  id,
+  { status, note, resolutionOutcome, resolvedAmountCents } = {}
+) {
+  const payload = { status };
+
+  if (note !== undefined) {
+    payload.note = note;
+  }
+
+  if (resolutionOutcome !== undefined) {
+    payload.resolutionOutcome = resolutionOutcome;
+  }
+
+  if (resolvedAmountCents !== undefined) {
+    payload.resolvedAmountCents = resolvedAmountCents;
+  }
+
+  const { data } = await api.patch(`/disputes/${id}/status`, payload);
   return data.dispute;
 }

@@ -1,4 +1,33 @@
+import { useState } from 'react';
+
+import { demoRestoreShipment, demoTamperShipment } from '../../api/shipments';
 import { formatDateTime, truncateHash } from './helpers';
+
+/** HMAC verdict for the stored chain head; independent of the chain recompute. */
+function SignatureStatus({ result }) {
+  if (!result.chainHeadSignature) {
+    return (
+      <div className="verify-signature">
+        <span className="sig-badge sig-badge--unknown">HMAC-SHA256 head signature: none</span>
+      </div>
+    );
+  }
+
+  return (
+    <div className="verify-signature">
+      <span
+        className={`sig-badge ${
+          result.signatureValid ? 'sig-badge--valid' : 'sig-badge--invalid'
+        }`}
+      >
+        HMAC-SHA256 {result.signatureValid ? 'Signature Valid ✓' : 'Signature Invalid ✗'}
+      </span>
+      <code className="mono sig-hash" title={result.chainHeadSignature}>
+        {truncateHash(result.chainHeadSignature)}
+      </code>
+    </div>
+  );
+}
 
 /** Green/red verdict for a chain recomputation. */
 function VerifyBanner({ result }) {
@@ -21,6 +50,7 @@ function VerifyBanner({ result }) {
             <dd className="mono">{result.headHash || '— (no events yet)'}</dd>
           </div>
         </dl>
+        <SignatureStatus result={result} />
       </div>
     );
   }
@@ -37,6 +67,7 @@ function VerifyBanner({ result }) {
         First broken event: <strong>{result.firstBrokenSeq ?? 'unknown'}</strong> · Reason:{' '}
         <code>{result.reason || 'UNKNOWN'}</code>
       </p>
+      <SignatureStatus result={result} />
     </div>
   );
 }
@@ -44,14 +75,64 @@ function VerifyBanner({ result }) {
 /**
  * Chronological audit log plus an on-demand integrity check. Verification is
  * deliberately manual: it is the moment a reader asks "is this still intact?".
+ *
+ * Admins and procurement users also get the demo controls, which corrupt and
+ * repair one event server-side and immediately re-run the same verification, so
+ * the banner flips red and back to green in front of the audience.
  */
 export default function ChainTimeline({
   events,
+  shipmentId,
+  canDemo = false,
   verification,
   verifying,
   verifyError,
   onVerify,
 }) {
+  const [demoBusy, setDemoBusy] = useState(null); // 'tamper' | 'restore'
+  const [demoNotice, setDemoNotice] = useState(null);
+
+  async function runDemo(action) {
+    setDemoBusy(action);
+    setDemoNotice(null);
+
+    try {
+      if (action === 'tamper') {
+        await demoTamperShipment(shipmentId);
+      } else {
+        await demoRestoreShipment(shipmentId);
+      }
+
+      setDemoNotice({
+        tone: 'info',
+        message:
+          action === 'tamper'
+            ? 'Demo tamper applied: one event payload was rewritten in the database without recomputing its hash. The verification below shows the break.'
+            : 'Demo restore applied: the original payload is back, so the chain verifies again.',
+      });
+
+      // The point of the demo is the verdict, so always re-verify afterwards.
+      await onVerify();
+    } catch (failure) {
+      if (failure && failure.code === 'DEMO_DISABLED') {
+        setDemoNotice({
+          tone: 'warning',
+          message:
+            'Tamper demo is disabled in this environment (DEMO_DISABLED). An operator must set ENABLE_TAMPER_DEMO=true to use these controls.',
+        });
+      } else {
+        setDemoNotice({
+          tone: 'error',
+          message:
+            (failure && failure.message) ||
+            'The demo action could not be completed. Try again.',
+        });
+      }
+    } finally {
+      setDemoBusy(null);
+    }
+  }
+
   return (
     <section className="card chain-card">
       <div className="section-heading-row">
@@ -63,16 +144,66 @@ export default function ChainTimeline({
           </p>
         </div>
 
-        <button
-          type="button"
-          className="btn btn-primary"
-          onClick={onVerify}
-          disabled={verifying}
-          aria-busy={verifying}
-        >
-          {verifying ? 'Verifying…' : 'Verify chain'}
-        </button>
+        <div className="chain-actions">
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={onVerify}
+            disabled={verifying || Boolean(demoBusy)}
+            aria-busy={verifying}
+          >
+            {verifying ? 'Verifying…' : 'Verify chain'}
+          </button>
+        </div>
       </div>
+
+      {canDemo && (
+        <div className="demo-tools" aria-label="Demo tamper controls">
+          <div>
+            <p className="demo-tools-label">Demo only · writes to the audit log</p>
+            <p className="demo-tools-text">
+              Simulating a tamper rewrites one stored event without recomputing its hash;
+              restoring puts it back. Both re-run the verification above automatically.
+            </p>
+          </div>
+
+          <div className="demo-actions">
+            <button
+              type="button"
+              className="btn btn-danger btn-sm"
+              onClick={() => runDemo('tamper')}
+              disabled={Boolean(demoBusy)}
+              aria-busy={demoBusy === 'tamper'}
+            >
+              {demoBusy === 'tamper' ? 'Tampering…' : 'Simulate tamper'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => runDemo('restore')}
+              disabled={Boolean(demoBusy)}
+              aria-busy={demoBusy === 'restore'}
+            >
+              {demoBusy === 'restore' ? 'Restoring…' : 'Restore chain'}
+            </button>
+          </div>
+        </div>
+      )}
+
+      {demoNotice && (
+        <div
+          className={`alert ${
+            demoNotice.tone === 'error'
+              ? 'alert-error'
+              : demoNotice.tone === 'warning'
+                ? 'alert-warning'
+                : 'alert-info'
+          } demo-notice`}
+          role={demoNotice.tone === 'error' ? 'alert' : 'status'}
+        >
+          {demoNotice.message}
+        </div>
+      )}
 
       {verifyError && (
         <div className="alert alert-error" role="alert">

@@ -31,6 +31,39 @@ export const DISPUTE_STATUS_OPTIONS = [
   { value: 'resolved', label: 'Resolved' },
 ];
 
+/** How a resolved dispute can be closed; the server validates the same list. */
+export const RESOLUTION_OUTCOME_LABELS = {
+  credit_note: 'Credit Note',
+  replacement_shipped: 'Replacement Shipped',
+  partial_refund: 'Partial Refund',
+  rejected_no_fault: 'Rejected (No Fault)',
+  settled: 'Settled',
+};
+
+export const RESOLUTION_OUTCOME_OPTIONS = Object.entries(RESOLUTION_OUTCOME_LABELS).map(
+  ([value, label]) => ({ value, label })
+);
+
+/** Falls back to the raw value so an unknown outcome is still readable. */
+export function resolutionOutcomeLabel(value) {
+  if (!value) {
+    return '—';
+  }
+
+  return RESOLUTION_OUTCOME_LABELS[value] || value;
+}
+
+/** Dollars typed into a form to integer minor units; `null` when blank. */
+export function dollarsToCents(value) {
+  if (value === '' || value === null || value === undefined) {
+    return null;
+  }
+
+  const dollars = Number(value);
+
+  return Number.isFinite(dollars) ? Math.round(dollars * 100) : null;
+}
+
 const currency = new Intl.NumberFormat('en-US', {
   style: 'currency',
   currency: 'USD',

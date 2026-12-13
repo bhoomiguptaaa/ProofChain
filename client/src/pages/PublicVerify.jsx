@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 
 import { verifyPublicToken } from '../api/verify';
+import { truncateHash } from '../components/shipment/helpers';
 
 const STATUS_LABELS = {
   po_created: 'PO created',
@@ -81,6 +82,14 @@ export default function PublicVerify() {
   const headHashLabel = result
     ? result.headHash ||
       (result.valid ? '— (no events yet)' : 'Not recomputed — chain broken')
+    : '';
+
+  // The head signature answers a second question: did the server's key sign
+  // this exact head? A rewritten chain fails it even if it verifies internally.
+  const signatureLabel = result
+    ? result.signatureValid
+      ? 'Signature valid ✓'
+      : 'Signature invalid ✗'
     : '';
 
   return (
@@ -199,6 +208,26 @@ export default function PublicVerify() {
               <div className="verify-hash">
                 <dt>Head SHA-256 hash</dt>
                 <dd className="mono">{headHashLabel}</dd>
+              </div>
+              <div className="verify-signature-row">
+                <dt>HMAC-SHA256 head signature</dt>
+                <dd>
+                  <span
+                    className={`sig-badge ${
+                      result.signatureValid ? 'sig-badge--valid' : 'sig-badge--invalid'
+                    }`}
+                  >
+                    {signatureLabel}
+                  </span>
+                  <code
+                    className="mono sig-hash"
+                    title={result.chainHeadSignature || undefined}
+                  >
+                    {result.chainHeadSignature
+                      ? truncateHash(result.chainHeadSignature)
+                      : 'no signature recorded'}
+                  </code>
+                </dd>
               </div>
             </dl>
           </div>

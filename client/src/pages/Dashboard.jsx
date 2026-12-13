@@ -176,6 +176,50 @@ export default function Dashboard() {
     [shipments]
   );
 
+  /**
+   * Roll-up for the reconciliation banner: what is still unresolved, how many
+   * units are affected, and how much money is at risk. `target` is the shipment
+   * the banner's button jumps to - the first active dispute, or the shipment
+   * carrying the most exposure when nothing is flagged as disputed.
+   */
+  const reconciliation = useMemo(() => {
+    const disputed = shipments.filter((shipment) => shipment.status === 'disputed');
+
+    const disputedExposure = disputed.reduce(
+      (sum, shipment) => sum + (Number(shipment.financialExposureCents) || 0),
+      0
+    );
+
+    const totalExposure = shipments.reduce(
+      (sum, shipment) => sum + (Number(shipment.financialExposureCents) || 0),
+      0
+    );
+
+    const affectedUnits = disputed.reduce(
+      (sum, shipment) =>
+        sum +
+        (Array.isArray(shipment.items) ? shipment.items : []).reduce(
+          (itemSum, item) =>
+            itemSum + (Number(item.missingQty) || 0) + (Number(item.damagedQty) || 0),
+          0
+        ),
+      0
+    );
+
+    const target =
+      disputed[0] ||
+      shipments.find((shipment) => (Number(shipment.financialExposureCents) || 0) > 0) ||
+      null;
+
+    return {
+      count: disputed.length,
+      affectedUnits,
+      exposure: disputed.length > 0 ? disputedExposure : totalExposure,
+      target,
+      visible: disputed.length > 0 || totalExposure > 0,
+    };
+  }, [shipments]);
+
   const visibleShipments = useMemo(
     () =>
       filter === 'all'
@@ -564,6 +608,56 @@ export default function Dashboard() {
               </div>
             )}
           </div>
+        )}
+
+        {!loading && !loadError && reconciliation.visible && (
+          <section
+            className="recon-banner"
+            role="alert"
+            aria-labelledby="reconciliation-title"
+          >
+            <div className="recon-main">
+              <p className="eyebrow">Reconciliation alert</p>
+              <h2 className="recon-title" id="reconciliation-title">
+                {reconciliation.count > 0
+                  ? `${reconciliation.count} active ${
+                      reconciliation.count === 1 ? 'discrepancy' : 'discrepancies'
+                    } awaiting resolution`
+                  : 'Money is tied up in unreconciled shipments'}
+              </h2>
+              <p className="recon-text">
+                {reconciliation.count > 0
+                  ? `${reconciliation.affectedUnits} ${
+                      reconciliation.affectedUnits === 1 ? 'unit is' : 'units are'
+                    } missing or damaged across these deliveries. Resolve each dispute to release the exposure.`
+                  : 'No shipment is currently flagged as disputed, but exposure is still recorded against the deliveries below.'}
+              </p>
+            </div>
+
+            <dl className="recon-stats">
+              <div>
+                <dt>Active disputes</dt>
+                <dd>{reconciliation.count}</dd>
+              </div>
+              <div>
+                <dt>Missing / damaged</dt>
+                <dd>{reconciliation.affectedUnits} units</dd>
+              </div>
+              <div>
+                <dt>Financial exposure</dt>
+                <dd>{formatMoney(reconciliation.exposure)}</dd>
+              </div>
+            </dl>
+
+            {reconciliation.target && (
+              <Link
+                className="btn btn-primary recon-action"
+                to={`/shipments/${reconciliation.target._id}`}
+              >
+                Review {reconciliation.target.poNumber}
+              </Link>
+            )}
+          </section>
         )}
 
         {!loading && !loadError && visibleShipments.length > 0 && (

@@ -1,11 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { addDisputeComment, updateDisputeStatus } from '../../api/disputes';
 import {
   DISPUTE_STATUS_LABELS,
   DISPUTE_STATUS_OPTIONS,
+  RESOLUTION_OUTCOME_OPTIONS,
+  dollarsToCents,
   formatDateTime,
   formatMoney,
+  resolutionOutcomeLabel,
 } from './helpers';
 
 const STATUS_BADGES = {
@@ -31,8 +34,21 @@ export default function DisputeRoom({ dispute, canUpdateStatus, onChange }) {
   const [updating, setUpdating] = useState(false);
   const [notice, setNotice] = useState(null);
 
+  // Resolution detail, only asked for when the next status is `resolved`. The
+  // amount starts at the dispute's own exposure so the common case is one click.
+  const [resolutionOutcome, setResolutionOutcome] = useState('settled');
+  const [resolvedDollars, setResolvedDollars] = useState('');
+
   const resolved = dispute.status === 'resolved';
   const comments = dispute.comments || [];
+  const exposureDollars = ((Number(dispute.financialExposureCents) || 0) / 100).toFixed(2);
+
+  // A different dispute (or a refreshed exposure) gets a fresh default amount.
+  useEffect(() => {
+    setResolvedDollars(exposureDollars);
+  }, [dispute._id, exposureDollars]);
+
+  const resolving = nextStatus === 'resolved';
 
   async function handleComment(event) {
     event.preventDefault();
@@ -63,14 +79,38 @@ export default function DisputeRoom({ dispute, canUpdateStatus, onChange }) {
     setNotice(null);
     setUpdating(true);
 
+    // Resolution detail is only meaningful on the closing transition; a blank
+    // amount becomes null so the server records "no money settled".
+    const cents = resolving ? dollarsToCents(resolvedDollars) : undefined;
+
+    if (resolving && cents !== null && cents < 0) {
+      setStatusError({ message: 'Enter a settled amount of 0 or more.' });
+      setUpdating(false);
+      return;
+    }
+
     try {
       const updated = await updateDisputeStatus(dispute._id, {
         status: nextStatus,
         ...(note.trim() ? { note: note.trim() } : {}),
+        ...(resolving ? { resolutionOutcome, resolvedAmountCents: cents } : {}),
       });
 
       setNote('');
-      setNotice(`Dispute status is now ${DISPUTE_STATUS_LABELS[updated.status] || updated.status}.`);
+      setNotice(
+        updated.status === 'resolved'
+          ? `Dispute resolved as ${resolutionOutcomeLabel(
+              updated.resolutionOutcome
+            )}${
+              updated.resolvedAmountCents === null ||
+              updated.resolvedAmountCents === undefined
+                ? ' with no money settled.'
+                : ` for ${formatMoney(updated.resolvedAmountCents)}.`
+            }`
+          : `Dispute status is now ${
+              DISPUTE_STATUS_LABELS[updated.status] || updated.status
+            }.`
+      );
       onChange();
     } catch (failure) {
       setStatusError(failure);
@@ -110,6 +150,31 @@ export default function DisputeRoom({ dispute, canUpdateStatus, onChange }) {
           <dd>{formatMoney(dispute.financialExposureCents)}</dd>
         </div>
       </dl>
+
+      {resolved && (
+        <div className="resolution-summary">
+          <h3 className="resolution-summary-title">Resolution summary</h3>
+          <dl className="resolution-summary-grid">
+            <div>
+              <dt>Outcome</dt>
+              <dd>{resolutionOutcomeLabel(dispute.resolutionOutcome)}</dd>
+            </div>
+            <div>
+              <dt>Settled amount</dt>
+              <dd>
+                {dispute.resolvedAmountCents === null ||
+                dispute.resolvedAmountCents === undefined
+                  ? 'No money settled'
+                  : formatMoney(dispute.resolvedAmountCents)}
+              </dd>
+            </div>
+            <div>
+              <dt>Resolved at</dt>
+              <dd>{formatDateTime(dispute.resolvedAt)}</dd>
+            </div>
+          </dl>
+        </div>
+      )}
 
       <h3 className="dispute-heading">Thread</h3>
 
@@ -223,6 +288,56 @@ export default function DisputeRoom({ dispute, canUpdateStatus, onChange }) {
               />
             </div>
           </div>
+
+          {resolving && (
+            <div className="resolution-fields">
+              <p className="resolution-fields-hint">
+                Resolving closes the dispute. Both values are recorded on the audit chain
+                with the RESOLVED event.
+              </p>
+
+              <div className="form-grid two-col">
+                <div className="field">
+                  <label className="field-label" htmlFor="dispute-outcome">
+                    Resolution outcome
+                  </label>
+                  <select
+                    id="dispute-outcome"
+                    className="field-input"
+                    value={resolutionOutcome}
+                    onChange={(event) => setResolutionOutcome(event.target.value)}
+                  >
+                    {RESOLUTION_OUTCOME_OPTIONS.map((option) => (
+                      <option key={option.value} value={option.value}>
+                        {option.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="field">
+                  <label className="field-label" htmlFor="dispute-amount">
+                    Settled / recovered amount ($)
+                  </label>
+                  <input
+                    id="dispute-amount"
+                    className="field-input"
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    inputMode="decimal"
+                    value={resolvedDollars}
+                    onChange={(event) => setResolvedDollars(event.target.value)}
+                    placeholder="0.00"
+                  />
+                  <p className="field-hint">
+                    Defaults to the {formatMoney(dispute.financialExposureCents)} exposure.
+                    Leave empty if no money changed hands.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
 
           <div className="form-actions">
             <button

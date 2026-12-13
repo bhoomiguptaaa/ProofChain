@@ -42,3 +42,25 @@ export async function listSuppliers() {
 export function getReportPdfUrl(id) {
   return `/api/shipments/${id}/report.pdf`;
 }
+
+/** Same-origin download link for the HMAC-signed JSON receipt. */
+export function getReceiptUrl(id) {
+  return `/api/shipments/${id}/receipt`;
+}
+
+/**
+ * Demo-only: corrupts one audit event without recomputing its hash, so the next
+ * verification reports HASH_MISMATCH. Rejects with `code: 'DEMO_DISABLED'` in
+ * production unless the operator explicitly enabled the endpoints.
+ */
+export async function demoTamperShipment(id, seq) {
+  const body = seq === undefined ? {} : { seq };
+  const { data } = await api.post(`/shipments/${id}/demo-tamper`, body);
+  return data;
+}
+
+/** Demo-only: restores the payload a previous tamper replaced. */
+export async function demoRestoreShipment(id) {
+  const { data } = await api.post(`/shipments/${id}/demo-restore`);
+  return data;
+}
