@@ -16,6 +16,7 @@ const {
 } = require('./routes/evidence.routes');
 const { createVerifyRouter } = require('./routes/verify.routes');
 const { createDisputeRouter } = require('./routes/dispute.routes');
+const { createUserRouter } = require('./routes/user.routes');
 
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const RATE_LIMIT_MAX = 300;
@@ -77,6 +78,7 @@ function createApp(config) {
   app.use('/api/shipments', createShipmentEvidenceRouter(config));
   app.use('/api/evidence', createEvidenceRouter(config));
   app.use('/api/disputes', createDisputeRouter(config));
+  app.use('/api/users', createUserRouter(config));
   app.use('/api/verify', createVerifyRouter(config));
 
   app.use(notFoundHandler);

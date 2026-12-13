@@ -246,6 +246,86 @@ describe('POST /api/auth/logout', () => {
   });
 });
 
+describe('GET /api/users', () => {
+  async function createUserWithRole({ name, email, role }) {
+    return User.create({
+      name,
+      email,
+      passwordHash: await bcrypt.hash(credentials().password, 4),
+      role,
+    });
+  }
+
+  async function signedInAgent(email) {
+    const agent = request.agent(app);
+
+    await agent
+      .post('/api/auth/login')
+      .send({ email, password: credentials().password })
+      .expect(200);
+
+    return agent;
+  }
+
+  it('lists suppliers for procurement without leaking secrets', async () => {
+    const agent = request.agent(app);
+    await agent.post('/api/auth/register').send(credentials()).expect(201);
+    await createUserWithRole({
+      name: 'Apex Logistics',
+      email: 'apex@example.com',
+      role: 'supplier',
+    });
+
+    const res = await agent.get('/api/users?role=supplier');
+
+    expect(res.status).toBe(200);
+    expect(res.body.users).toEqual([
+      {
+        id: expect.any(String),
+        name: 'Apex Logistics',
+        email: 'apex@example.com',
+        role: 'supplier',
+      },
+    ]);
+    expect(JSON.stringify(res.body)).not.toMatch(/passwordHash/);
+
+    const all = await agent.get('/api/users');
+    expect(all.status).toBe(200);
+    expect(all.body.users).toHaveLength(2);
+  });
+
+  it('rejects supplier and warehouse roles with 403', async () => {
+    await createUserWithRole({
+      name: 'Sam Supplier',
+      email: 'supplier-role@example.com',
+      role: 'supplier',
+    });
+    await createUserWithRole({
+      name: 'Wendy Warehouse',
+      email: 'warehouse-role@example.com',
+      role: 'warehouse',
+    });
+
+    for (const email of ['supplier-role@example.com', 'warehouse-role@example.com']) {
+      const agent = await signedInAgent(email);
+      const res = await agent.get('/api/users?role=supplier');
+
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('FORBIDDEN');
+    }
+  });
+
+  it('rejects an unknown role filter with 400', async () => {
+    const agent = request.agent(app);
+    await agent.post('/api/auth/register').send(credentials()).expect(201);
+
+    const res = await agent.get('/api/users?role=superuser');
+
+    expect(res.status).toBe(400);
+    expect(res.body.error.code).toBe('INVALID_ROLE');
+  });
+});
+
 describe('seedAdmin', () => {
   const admin = {
     name: 'Site Admin',
