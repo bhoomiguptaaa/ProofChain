@@ -2,30 +2,6 @@
 
 ![CI](https://github.com/bhoomiguptaaa/ProofChain/actions/workflows/ci.yml/badge.svg)
 
-## Live Demo
-
-**<https://proof-chain-mu.vercel.app>**
-
-The API runs on Render's free tier, which spins down when it is idle, so the **first request after a
-quiet period can take ~30–50 seconds** while the instance wakes up. If a page looks empty on first
-load, give it a moment and refresh.
-
-Nothing needs to be typed: the sign-in page at [`/login`](https://proof-chain-mu.vercel.app/login)
-has **1-click demo login buttons** for each of the four seeded roles.
-
-### Demo Credentials
-
-All seeded accounts share the password **`DemoPassword123!`**.
-
-| Email | Role | What it can do |
-| --- | --- | --- |
-| `procurement@proofchain.local` | procurement | Create purchase orders, resolve disputes, use the tamper demo |
-| `warehouse@proofchain.local` | warehouse | Record receipts; shortages and damage auto-open a dispute |
-| `supplier@proofchain.local` | supplier | See own shipments, declare dispatch quantities, comment on disputes |
-| `admin@proofchain.local` | admin | Everything above, across all shipments |
-
-## Overview
-
 **Tamper-evident shipment delivery tracking.** ProofChain turns a purchase order, its warehouse
 receipt, the resulting discrepancy and every follow-up action into a SHA-256 hash chain that can be
 re-verified at any time — by the participants, or by anyone holding a shipment's public proof token.
@@ -42,6 +18,27 @@ without an account.
 > ledger, no mining and no smart contracts — it is a practical integrity log with a strong detection
 > story.
 
+## Live Demo
+
+**<https://proof-chain-mu.vercel.app>**
+
+The API runs on Render's free tier, which spins down when idle, so the **first request after a quiet
+period can take ~30–50 seconds** while the server wakes up. **1-click demo login buttons** are
+available on [`/login`](https://proof-chain-mu.vercel.app/login), and **Try a sample proof** is
+available on [`/verify`](https://proof-chain-mu.vercel.app/verify) to test verification without an
+account.
+
+### Demo Credentials
+
+All seeded accounts share the password **`DemoPassword123!`**.
+
+| Email | Role | What it can do |
+| --- | --- | --- |
+| `procurement@proofchain.local` | procurement | Create purchase orders, resolve disputes, download reports |
+| `warehouse@proofchain.local` | warehouse | Record receipts; shortages and damage auto-open a dispute |
+| `supplier@proofchain.local` | supplier | See own shipments, declare dispatch quantities, comment on disputes |
+| `admin@proofchain.local` | admin | Everything above, across all shipments, plus tamper demo controls |
+
 ---
 
 ## Core Features
@@ -56,7 +53,7 @@ without an account.
 | **Three-way reconciliation hero** | The shipment page leads with **Ordered → Declared → Received**, so the supplier's declaration, the warehouse's count and the PO quantity are compared side by side with a plain-language callout pill. |
 | **Signed chain heads & JSON receipt** | Each shipment's head is sealed with an **HMAC-SHA256** signature the server can re-check, and the proof can be downloaded as a signed JSON receipt alongside the PDF report. |
 | **Structured supplier claims** | `PATCH /shipments/:id/supplier-claim` records a supplier's own per-SKU declaration as `SUPPLIER_CLAIM_RECORDED` instead of overwriting the warehouse's counts. |
-| **Tamper demo controls** | Admin/procurement can break or repair a single event without recomputing its hash, then watch **Verify Chain** flip between *valid* and `Broken at #n · HASH_MISMATCH`. |
+| **Tamper demo controls** | An **admin** can break or repair a single event without recomputing its hash, then watch **Verify Chain** flip between *valid* and `Broken at #n · HASH_MISMATCH`. Disabled unless `ENABLE_TAMPER_DEMO=true`. |
 | **1-click demo login** | The sign-in page can drop you straight into any of the four seeded roles; no credentials to type while demoing. |
 
 ---
@@ -134,67 +131,55 @@ each shipment's public verify token.
 
 ---
 
-## Demo Accounts & Walkthrough
+## Demo Workflow
 
-All four seeded accounts share the password **`DemoPassword123!`**.
+The seeder creates five realistic shipments across three suppliers (`Apex Logistics`,
+`Meridian Freight`, and `Nordic ColdChain`), including `PO-2026-1002` (clean receipt),
+`PO-2026-1003` (300 ordered, 300 supplier-declared, 280 received / 5 damaged = `$375.00`
+exposure), `PO-2026-1001` (500 valves with 460 received / 10 damaged = `$500.00` exposure),
+`PO-2026-1004` (resolved with a `$100.00` credit note), and `PO-2026-1005` (awaiting receipt).
 
-| Email | Role | Name |
-| --- | --- | --- |
-| `procurement@proofchain.local` | procurement | Priya Procurement |
-| `warehouse@proofchain.local` | warehouse | Vikram Warehouse |
-| `supplier@proofchain.local` | supplier | Apex Logistics Supplier |
-| `admin@proofchain.local` | admin | Site Admin |
-
-The seed creates `PO-2026-1002` (clean receipt) and `PO-2026-1001`: 500 gate valves at `$10.00`,
-of which **460 received**, **10 damaged**, **40 missing** — `(40 + 10) × $10.00` snapshots
-**`$500.00`** of financial exposure.
-
-1. **Procurement** logs in, opens `/shipments` → `PO-2026-1001`, and sees the PO with a Disputed
-   badge, the 500 / 460 / 10 / 40 / `$500.00` line items, and the download link for the PDF report.
-2. **Warehouse** logs in and reviews the receipt. On a fresh PO the *Record receipt* panel appears
-   with received quantities pre-filled from the PO and a live missing/exposure preview; submitting it
-   records `RECEIPT_RECORDED` and, if anything is short or damaged, `DISCREPANCY_DETECTED` +
-   `DISPUTE_OPENED` and opens the dispute automatically.
-3. **Supplier or procurement** opens the dispute room: the supplier's seeded reply about the crushed
-   pallets is in the thread, comments can be added, and procurement/admin can move the status
-   (`under_review` → `resolved`), each action landing on the chain. **Verify Chain** should report
-   *Chain valid* with the head hash.
-4. **Anyone, signed out,** opens the Public proof link from the shipment header (or `/verify` and
-   pastes the token printed by the seeder) and gets the green confirmation card — or a red
-   *Integrity compromised* with `firstBrokenSeq` and reason if an event was tampered with.
+1. **Procurement** logs in, reviews exposure and active disputes on `/dashboard`, and opens a
+   shipment such as `PO-2026-1003` to inspect line items, reconciliation totals, and download the
+   PDF discrepancy report or signed JSON receipt.
+2. **Warehouse** records what arrived on a `po_created` PO: submitting quantities appends
+   `RECEIPT_RECORDED` and, if any units are missing or damaged, automatically appends
+   `DISCREPANCY_DETECTED` + `DISPUTE_OPENED`.
+3. **Supplier, procurement, and admin** collaborate in the Dispute Room thread and advance status
+   (`under_review`, `escalated`, or `resolved` with an outcome and settled dollar amount), each
+   appended to the shipment's hash chain.
+4. **Anyone, signed out,** opens [`/verify`](https://proof-chain-mu.vercel.app/verify) (or clicks
+   **Try a sample proof** / pastes a shipment's proof token) to recompute the hash chain and verify
+   the HMAC-SHA256 head signature without an account.
 
 ---
 
-## Walkthrough & Screenshots
+## Product Walkthrough
 
-All screenshots below were captured from the seeded demo data (`PO-2026-1001`).
+Captured from the live deployment (`https://proof-chain-mu.vercel.app`):
 
-**1. Dashboard — open exposure and active disputes at a glance**
+**1. Shipments dashboard — real supplier names, exposure breakdown, and compact reconciliation alert**
 
-![ProofChain dashboard listing shipments, open exposure by supplier and a reconciliation alert](./docs/assets/dashboard.png)
+![ProofChain dashboard showing KPI exposure cards, supplier exposure chart with real supplier names, compact reconciliation alert, and shipments table](./docs/assets/dashboard.png)
 
-**2. Three-way reconciliation — ordered vs. supplier-declared vs. warehouse-received**
+**2. Three-way reconciliation & tamper detection (`PO-2026-1003`)**
 
-![Three-way reconciliation card showing 500 ordered, 470 declared and 460 received with $500.00 exposure](./docs/assets/reconciliation.png)
+![Animated walkthrough on PO-2026-1003 showing the 300 ordered vs 300 declared vs 280 received mismatch card, auto-verified green Chain valid badge, Simulate Tamper breaking event #7 with HASH_MISMATCH, and Restore Chain repairing the chain](./docs/assets/reconciliation-and-tamper.gif)
 
-**3. Tamper detection — one rewritten event breaks the chain at an exact sequence number**
+**3. Evidence thumbnails, dispute summary, and status stepper (`PO-2026-1003`)**
 
-![Timeline with a red Integrity compromised banner reporting first broken event 7 with reason HASH_MISMATCH](./docs/assets/tamper-broken.png)
+![PO-2026-1003 detail view showing the three-way mismatch hero, SHA-256 hashed evidence thumbnail and drag-and-drop uploader, full-width dispute summary callout, and dispute stepper](./docs/assets/dispute-evidence.png)
 
-**4. Evidence hashing and the dispute room**
+**4. Public proof verifier — signed out, zero sensitive data exposed**
 
-![Evidence card with a SHA-256 hashed upload above the dispute room status workflow](./docs/assets/dispute-evidence.png)
-
-**5. Public proof verifier — signed out, no account, no sensitive data**
-
-![Public verify page showing Chain valid with PO number, status, event count, head hash and signature verdict](./docs/assets/public-verify.png)
+![Public proof verifier showing Chain valid and HMAC-SHA256 Signature Valid verdicts for a shipment token](./docs/assets/public-verify.png)
 
 ---
 
 ## Testing & Verification
 
 ```bash
-# Backend: 10 Jest suites, 116 tests, run serially against an in-memory MongoDB
+# Backend: 11 Jest suites, 125 tests, run serially against an in-memory MongoDB
 cd server && npm test
 
 # Frontend: production build
@@ -219,6 +204,7 @@ Base path `/api`. All routes are JSON; unsafe methods require the CSRF header an
 | `/api/evidence` | authenticated | `GET /:id/download` |
 | `/api/disputes` | authenticated | `GET /`, `GET /:id`, `POST /:id/comments`, `PATCH /:id/status` (procurement, admin) |
 | `/api/verify/:token` | public | `GET /` — recomputes the chain and returns only non-sensitive summary fields |
+| `/api/public` | public | `GET /sample-proof` — `{ token, poNumber }` of a seeded shipment, for the landing page |
 
 Writes are role-gated (`procurement`/`admin` create POs, `warehouse`/`admin` receive, all
 participants comment, `procurement`/`admin` change dispute status) and suppliers see their own
