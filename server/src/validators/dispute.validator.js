@@ -1,0 +1,34 @@
+'use strict';
+
+const { z } = require('zod');
+
+const DISPUTE_STATUSES = [
+  'open',
+  'supplier_responded',
+  'under_review',
+  'resolved',
+  'escalated',
+];
+
+/** A comment is a short, human reply; unknown keys are stripped. */
+const addCommentSchema = z.object({
+  message: z
+    .string({ message: 'message is required' })
+    .trim()
+    .min(2, 'message must be at least 2 characters')
+    .max(2000, 'message must be at most 2000 characters'),
+});
+
+/** Admin/procurement status change with an optional audit note. */
+const updateDisputeStatusSchema = z.object({
+  status: z.enum(DISPUTE_STATUSES, {
+    message: `status must be one of ${DISPUTE_STATUSES.join(', ')}`,
+  }),
+  note: z
+    .string()
+    .trim()
+    .max(1000, 'note must be at most 1000 characters')
+    .optional(),
+});
+
+module.exports = { addCommentSchema, updateDisputeStatusSchema, DISPUTE_STATUSES };

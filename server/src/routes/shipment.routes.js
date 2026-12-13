@@ -47,6 +47,7 @@ function createShipmentRouter(config) {
   router.get('/:id', requireAuth(config), controller.getById);
   router.get('/:id/timeline', requireAuth(config), controller.timeline);
   router.get('/:id/verify', requireAuth(config), controller.verify);
+  router.get('/:id/report.pdf', requireAuth(config), controller.report);
 
   return router;
 }

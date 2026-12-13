@@ -8,6 +8,7 @@ const {
   getTimeline,
   verifyShipmentChain,
 } = require('../services/shipment.service');
+const { generateReport } = require('../services/report.service');
 
 /** Forwards rejected promises to the central error handler. */
 function asyncHandler(handler) {
@@ -65,6 +66,20 @@ function createShipmentController() {
       const result = await verifyShipmentChain(req.user, req.params.id);
 
       return res.status(200).json(result);
+    }),
+
+    report: asyncHandler(async (req, res) => {
+      const { buffer, fileName } = await generateReport(req.user, req.params.id);
+
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="${fileName}"`
+      );
+      res.setHeader('Content-Length', buffer.length);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+
+      return res.status(200).send(buffer);
     }),
   };
 }
