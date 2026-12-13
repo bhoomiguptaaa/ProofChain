@@ -12,6 +12,15 @@ const DISPUTE_STATUSES = [
 
 const ROLE_NAMES = ['procurement', 'warehouse', 'supplier', 'admin'];
 
+/** How a dispute was closed. Recorded once, on the RESOLVED chain event. */
+const RESOLUTION_OUTCOMES = [
+  'credit_note',
+  'replacement_shipped',
+  'partial_refund',
+  'rejected_no_fault',
+  'settled',
+];
+
 const nonNegativeInt = {
   type: Number,
   default: 0,
@@ -71,6 +80,23 @@ const disputeSchema = new mongoose.Schema(
     shortageQty: nonNegativeInt,
     damagedQty: nonNegativeInt,
     financialExposureCents: nonNegativeInt,
+    /** Set only when the dispute moves to `resolved`; otherwise null. */
+    resolutionOutcome: {
+      type: String,
+      enum: [...RESOLUTION_OUTCOMES, null],
+      default: null,
+    },
+    /** Negotiated amount in integer minor units. Null when nothing was settled. */
+    resolvedAmountCents: {
+      type: Number,
+      default: null,
+      min: 0,
+      validate: {
+        validator: (value) => value === null || Number.isInteger(value),
+        message: 'resolvedAmountCents must be an integer',
+      },
+    },
+    resolvedAt: { type: Date, default: null },
     comments: { type: [disputeCommentSchema], default: [] },
   },
   { timestamps: true }
@@ -83,3 +109,4 @@ const Dispute = mongoose.models.Dispute || mongoose.model('Dispute', disputeSche
 
 module.exports = Dispute;
 module.exports.DISPUTE_STATUSES = DISPUTE_STATUSES;
+module.exports.RESOLUTION_OUTCOMES = RESOLUTION_OUTCOMES;

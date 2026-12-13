@@ -488,6 +488,10 @@ describe('GET /api/shipments/:id/verify', () => {
       totalEvents: 4,
       firstBrokenSeq: 2,
       reason: 'HASH_MISMATCH',
+      // The head hash and its HMAC are untouched by a payload rewrite, so the
+      // signature still checks out while the chain itself does not.
+      chainHeadSignature: expect.stringMatching(/^[0-9a-f]{64}$/),
+      signatureValid: true,
     });
   });
 });

@@ -94,6 +94,15 @@ const auditEventSchema = new mongoose.Schema(
       required: true,
       match: [HASH_PATTERN, 'hash must be a 64-character lowercase hex digest'],
     },
+    /**
+     * Demo-only: the original payload stashed by the tamper endpoint so the
+     * restore endpoint can put it back verbatim. Excluded from the digest, so it
+     * never influences verification. Null on every real event.
+     */
+    tamperedBackup: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
   },
   // No timestamps: the chain owns time via `timestamp`, and an `updatedAt`
   // would suggest these documents are mutable.

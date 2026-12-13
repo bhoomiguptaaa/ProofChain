@@ -5,7 +5,7 @@ const mongoose = require('mongoose');
 const Dispute = require('../models/Dispute');
 const { DISPUTE_STATUSES } = require('../models/Dispute');
 const Shipment = require('../models/Shipment');
-const { appendEvent } = require('./auditChain.service');
+const { appendEvent, applyChainTip } = require('./auditChain.service');
 const { AppError } = require('../middleware/errorHandler');
 
 /** Only the fields a dispute view needs from its shipment. */
@@ -56,10 +56,9 @@ async function loadVisibleDispute(actor, disputeId) {
   return { dispute, shipment };
 }
 
-/** Persists the new chain head/sequence after an event append. */
+/** Persists (and signs) the new chain head/sequence after an event append. */
 async function recordChainTip(shipment, event) {
-  shipment.chainHead = event.hash;
-  shipment.lastEventSeq = event.seq;
+  applyChainTip(shipment, event);
   await shipment.save();
 }
 
@@ -165,10 +164,19 @@ async function addDisputeComment(actor, disputeId, { message }) {
  *
  * @param {{ id: string, role: string }} actor
  * @param {string} disputeId
- * @param {{ status: string, note?: string }} input
+ * @param {{
+ *   status: string,
+ *   note?: string,
+ *   resolutionOutcome?: string,
+ *   resolvedAmountCents?: number | null,
+ * }} input
  * @returns {Promise<object>} the updated dispute
  */
-async function updateDisputeStatus(actor, disputeId, { status, note = '' }) {
+async function updateDisputeStatus(
+  actor,
+  disputeId,
+  { status, note = '', resolutionOutcome, resolvedAmountCents }
+) {
   const { dispute, shipment } = await loadVisibleDispute(actor, disputeId);
 
   if (dispute.status === 'resolved') {
@@ -183,6 +191,16 @@ async function updateDisputeStatus(actor, disputeId, { status, note = '' }) {
 
   const previousStatus = dispute.status;
   dispute.status = status;
+
+  // Resolution detail is recorded once, on the closing transition. Omitting an
+  // outcome still settles the dispute so older clients keep working.
+  if (status === 'resolved') {
+    dispute.resolutionOutcome = resolutionOutcome || 'settled';
+    dispute.resolvedAmountCents =
+      resolvedAmountCents === undefined ? null : resolvedAmountCents;
+    dispute.resolvedAt = new Date();
+  }
+
   await dispute.save();
 
   const event = await appendEvent({
@@ -195,6 +213,12 @@ async function updateDisputeStatus(actor, disputeId, { status, note = '' }) {
       previousStatus,
       status,
       note: note || '',
+      ...(status === 'resolved'
+        ? {
+            resolutionOutcome: dispute.resolutionOutcome,
+            resolvedAmountCents: dispute.resolvedAmountCents,
+          }
+        : {}),
     },
   });
 

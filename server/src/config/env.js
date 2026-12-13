@@ -39,6 +39,12 @@ const envSchema = z.object({
   JWT_SECRET: z
     .string({ message: 'is required' })
     .min(32, 'must be at least 32 characters'),
+  /**
+   * Key for the HMAC that signs a shipment's chain head (see #5). Optional:
+   * when absent it falls back to JWT_SECRET, so an existing deployment keeps
+   * working while still getting signed heads.
+   */
+  HMAC_SECRET: z.string().min(32, 'must be at least 32 characters').optional(),
   CLIENT_ORIGIN: httpOrigin,
   COOKIE_SECURE: booleanish.optional(),
 });
@@ -95,6 +101,9 @@ function parseEnv(rawEnv = process.env) {
 
   return Object.freeze({
     ...parsed,
+    // The chain-head HMAC falls back to the session secret so the feature is on
+    // by default; operators can rotate it independently via HMAC_SECRET.
+    HMAC_SECRET: parsed.HMAC_SECRET ?? parsed.JWT_SECRET,
     // Explicit COOKIE_SECURE always wins; otherwise it follows NODE_ENV.
     COOKIE_SECURE: parsed.COOKIE_SECURE ?? parsed.NODE_ENV === 'production',
   });

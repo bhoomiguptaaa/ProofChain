@@ -10,6 +10,46 @@ const {
 } = require('../validators/shipment.validator');
 const { requireAuth, requireRole } = require('../middleware/auth');
 const { csrfProtection } = require('../middleware/csrf');
+const { AppError } = require('../middleware/errorHandler');
+
+/**
+ * Demo-only endpoints (#3) are available outside production, and in production
+ * only when ENABLE_TAMPER_DEMO is explicitly "true". They still require an
+ * authenticated admin/procurement user and CSRF, because they mutate data.
+ */
+function tamperDemoGuard(config) {
+  return function guard(req, res, next) {
+    const nodeEnv = (config && config.NODE_ENV) || process.env.NODE_ENV;
+    const enabled =
+      process.env.ENABLE_TAMPER_DEMO === 'true' || nodeEnv !== 'production';
+
+    if (!enabled) {
+      return next(
+        new AppError('Tamper demo endpoints are disabled', 403, {
+          code: 'DEMO_DISABLED',
+        })
+      );
+    }
+
+    return next();
+  };
+}
+
+/** Rejects a demo body whose `seq` is not a positive integer. */
+function validateTamperBody(req, res, next) {
+  const { seq } = req.body || {};
+
+  if (seq !== undefined && (!Number.isInteger(seq) || seq < 1)) {
+    return next(
+      new AppError('seq must be a positive integer', 400, {
+        code: 'VALIDATION_ERROR',
+        details: { seq: 'seq must be a positive integer' },
+      })
+    );
+  }
+
+  return next();
+}
 
 /**
  * Shipment routes, mounted at /api/shipments.
@@ -44,9 +84,34 @@ function createShipmentRouter(config) {
     controller.receive
   );
 
+  // Demo-only: break / repair one event without recomputing its hash. The
+  // guard, role check and CSRF token all run, so this cannot be reached by an
+  // anonymous visitor or a plain supplier.
+  const demoGuard = tamperDemoGuard(config);
+
+  router.post(
+    '/:id/demo-tamper',
+    requireAuth(config),
+    requireRole('admin', 'procurement'),
+    csrfProtection(config),
+    demoGuard,
+    validateTamperBody,
+    controller.demoTamper
+  );
+
+  router.post(
+    '/:id/demo-restore',
+    requireAuth(config),
+    requireRole('admin', 'procurement'),
+    csrfProtection(config),
+    demoGuard,
+    controller.demoRestore
+  );
+
   router.get('/:id', requireAuth(config), controller.getById);
   router.get('/:id/timeline', requireAuth(config), controller.timeline);
   router.get('/:id/verify', requireAuth(config), controller.verify);
+  router.get('/:id/receipt', requireAuth(config), controller.receipt);
   router.get('/:id/report.pdf', requireAuth(config), controller.report);
 
   return router;

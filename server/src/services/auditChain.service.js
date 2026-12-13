@@ -1,11 +1,22 @@
 'use strict';
 
+const crypto = require('crypto');
+
 const AuditEvent = require('../models/AuditEvent');
 const { EVENT_TYPES, GENESIS_HASH } = require('../models/AuditEvent');
-const { sha256Hex } = require('../utils/canonicalJson');
+const { canonicalize, sha256Hex } = require('../utils/canonicalJson');
 
 const DUPLICATE_KEY_ERROR = 11000;
 const MAX_APPEND_ATTEMPTS = 3;
+const MIN_SECRET_LENGTH = 32;
+const SIGNATURE_ALGORITHM = 'HMAC-SHA256';
+
+/**
+ * Secret used to sign chain heads. createApp() injects the validated config
+ * value once at startup; the env fallbacks keep CLI scripts (the demo seeder)
+ * working when they call the services directly.
+ */
+let configuredSignatureSecret = null;
 
 /**
  * The exact fields covered by a digest (docs/architecture.md §4). Anything not
@@ -156,6 +167,161 @@ async function appendEvent({
 }
 
 /**
+ * Injects the chain-head signing key. Called once by createApp with
+ * `config.HMAC_SECRET` (which config/env falls back to JWT_SECRET).
+ *
+ * @param {string} secret
+ * @returns {string} the accepted secret
+ */
+function setSignatureSecret(secret) {
+  if (typeof secret !== 'string' || secret.length < MIN_SECRET_LENGTH) {
+    throw new TypeError(
+      `setSignatureSecret requires a secret of at least ${MIN_SECRET_LENGTH} characters`
+    );
+  }
+
+  configuredSignatureSecret = secret;
+
+  return configuredSignatureSecret;
+}
+
+/** Configured key, then HMAC_SECRET, then JWT_SECRET. Throws when absent. */
+function signatureSecret() {
+  const secret =
+    configuredSignatureSecret || process.env.HMAC_SECRET || process.env.JWT_SECRET;
+
+  if (typeof secret !== 'string' || secret.length === 0) {
+    throw new Error(
+      'No chain-head signing secret is configured; set HMAC_SECRET or JWT_SECRET'
+    );
+  }
+
+  return secret;
+}
+
+/**
+ * The exact tuple a head signature covers. Keeping it this small means the
+ * signature cannot be replayed onto a different shipment or sequence.
+ */
+function chainHeadFields({ shipmentId, lastEventSeq, chainHead } = {}) {
+  if (shipmentId === undefined || shipmentId === null || String(shipmentId) === '') {
+    throw new TypeError('signChainHead requires a shipmentId');
+  }
+
+  if (!Number.isInteger(lastEventSeq) || lastEventSeq < 0) {
+    throw new TypeError('signChainHead requires a non-negative integer lastEventSeq');
+  }
+
+  if (typeof chainHead !== 'string' || chainHead.length === 0) {
+    throw new TypeError('signChainHead requires a chainHead');
+  }
+
+  return {
+    shipmentId: String(shipmentId),
+    lastEventSeq,
+    chainHead,
+  };
+}
+
+/**
+ * HMAC-SHA256 over the canonical JSON of { shipmentId, lastEventSeq, chainHead }.
+ *
+ * @param {{ shipmentId: unknown, lastEventSeq: number, chainHead: string }} fields
+ * @returns {string} 64-character lowercase hex signature
+ */
+function signChainHead(fields) {
+  const payload = canonicalize(chainHeadFields(fields));
+
+  return crypto
+    .createHmac('sha256', signatureSecret())
+    .update(payload, 'utf8')
+    .digest('hex');
+}
+
+/**
+ * Constant-time check of a stored head signature against the same tuple.
+ * Any malformed input, missing key or mismatch is simply `false`.
+ *
+ * @param {{
+ *   shipmentId: unknown,
+ *   lastEventSeq: number,
+ *   chainHead: string,
+ *   signature?: string | null,
+ *   chainHeadSignature?: string | null,
+ * }} fields
+ * @returns {boolean}
+ */
+function verifyChainHeadSignature(fields) {
+  const signature =
+    fields && (fields.signature ?? fields.chainHeadSignature ?? null);
+
+  if (typeof signature !== 'string' || !/^[0-9a-f]{64}$/.test(signature)) {
+    return false;
+  }
+
+  let expected;
+
+  try {
+    expected = signChainHead(fields);
+  } catch {
+    return false;
+  }
+
+  const provided = Buffer.from(signature, 'hex');
+  const computed = Buffer.from(expected, 'hex');
+
+  return provided.length === computed.length && crypto.timingSafeEqual(provided, computed);
+}
+
+/**
+ * Convenience wrapper for a stored shipment document.
+ *
+ * @param {{ _id: unknown, lastEventSeq: number, chainHead: string | null, chainHeadSignature: string | null }} shipment
+ * @returns {boolean}
+ */
+function verifyShipmentHeadSignature(shipment) {
+  if (!shipment || !shipment.chainHead) {
+    return false;
+  }
+
+  return verifyChainHeadSignature({
+    shipmentId: shipment._id,
+    lastEventSeq: shipment.lastEventSeq,
+    chainHead: shipment.chainHead,
+    signature: shipment.chainHeadSignature,
+  });
+}
+
+/**
+ * Moves a shipment's cached tip to a newly appended event and signs it.
+ * Mutates the document without saving; the caller owns persistence so a
+ * mutation and its chain event land in one save.
+ *
+ * @param {object} shipment mongoose document
+ * @param {{ hash: string, seq: number }} event
+ * @returns {object} the same shipment
+ */
+function applyChainTip(shipment, event) {
+  if (!shipment) {
+    throw new TypeError('applyChainTip requires a shipment');
+  }
+
+  if (!event || typeof event.hash !== 'string' || !Number.isInteger(event.seq)) {
+    throw new TypeError('applyChainTip requires an audit event with hash and seq');
+  }
+
+  shipment.chainHead = event.hash;
+  shipment.lastEventSeq = event.seq;
+  shipment.chainHeadSignature = signChainHead({
+    shipmentId: shipment._id,
+    lastEventSeq: event.seq,
+    chainHead: event.hash,
+  });
+
+  return shipment;
+}
+
+/**
  * Recomputes a shipment's chain from stored events. Read-only: it never repairs
  * or rewrites anything.
  *
@@ -239,4 +405,10 @@ module.exports = {
   computeEventHash,
   verifyChain,
   digestFields,
+  setSignatureSecret,
+  signChainHead,
+  verifyChainHeadSignature,
+  verifyShipmentHeadSignature,
+  applyChainTip,
+  SIGNATURE_ALGORITHM,
 };

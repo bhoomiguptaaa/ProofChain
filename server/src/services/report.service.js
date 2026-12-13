@@ -51,6 +51,14 @@ function formatBytes(bytes) {
   return bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${bytes} B`;
 }
 
+function formatMoney(cents) {
+  if (!Number.isFinite(cents)) {
+    return '-';
+  }
+
+  return `$${(cents / 100).toFixed(2)}`;
+}
+
 function truncateHash(hash) {
   if (!hash) {
     return '-';
@@ -232,6 +240,24 @@ function renderPdf({ shipment, dispute, evidence, events, verification }) {
           dispute.financialExposureCents
         } cents`
       );
+
+      // Only a closed dispute has a negotiated outcome to report.
+      if (dispute.status === 'resolved') {
+        doc.moveDown(0.3);
+        doc.font('Helvetica-Bold').fontSize(9).text('Resolution');
+        doc.font('Helvetica').fontSize(9);
+        doc.text(`Outcome: ${dispute.resolutionOutcome || 'settled'}`);
+        doc.text(
+          `Settled amount: ${
+            Number.isInteger(dispute.resolvedAmountCents)
+              ? `${dispute.resolvedAmountCents} cents (${formatMoney(
+                  dispute.resolvedAmountCents
+                )})`
+              : 'no money settled'
+          }`
+        );
+        doc.text(`Resolved at: ${formatTimestamp(dispute.resolvedAt)}`);
+      }
 
       if (dispute.comments && dispute.comments.length > 0) {
         doc.moveDown(0.5);

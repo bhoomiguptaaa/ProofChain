@@ -102,6 +102,19 @@ const shipmentSchema = new mongoose.Schema(
       default: null,
       match: [HASH_PATTERN, 'chainHead must be a 64-character lowercase hex digest'],
     },
+    /**
+     * HMAC-SHA256 over { shipmentId, lastEventSeq, chainHead }. Proves the head
+     * was produced by a holder of the signing key, so a rewritten chain that
+     * happens to verify internally still fails the head check.
+     */
+    chainHeadSignature: {
+      type: String,
+      default: null,
+      match: [
+        HASH_PATTERN,
+        'chainHeadSignature must be a 64-character lowercase hex digest',
+      ],
+    },
     lastEventSeq: {
       type: Number,
       default: 0,

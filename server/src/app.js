@@ -17,6 +17,7 @@ const {
 const { createVerifyRouter } = require('./routes/verify.routes');
 const { createDisputeRouter } = require('./routes/dispute.routes');
 const { createUserRouter } = require('./routes/user.routes');
+const { setSignatureSecret } = require('./services/auditChain.service');
 
 const RATE_LIMIT_WINDOW_MS = 15 * 60 * 1000;
 const RATE_LIMIT_MAX = 300;
@@ -37,6 +38,10 @@ function createApp(config) {
   }
 
   const app = express();
+
+  // Every created shipment's chain head is signed with this key; config/env
+  // guarantees it (HMAC_SECRET, falling back to JWT_SECRET).
+  setSignatureSecret(config.HMAC_SECRET || config.JWT_SECRET);
 
   app.disable('x-powered-by');
 

@@ -10,6 +10,14 @@ const DISPUTE_STATUSES = [
   'escalated',
 ];
 
+const RESOLUTION_OUTCOMES = [
+  'credit_note',
+  'replacement_shipped',
+  'partial_refund',
+  'rejected_no_fault',
+  'settled',
+];
+
 /** A comment is a short, human reply; unknown keys are stripped. */
 const addCommentSchema = z.object({
   message: z
@@ -19,7 +27,12 @@ const addCommentSchema = z.object({
     .max(2000, 'message must be at most 2000 characters'),
 });
 
-/** Admin/procurement status change with an optional audit note. */
+/**
+ * Admin/procurement status change with an optional audit note.
+ *
+ * Resolution detail is optional so a plain `{ status: 'resolved' }` still works
+ * (the service records `settled`); when supplied, it is validated strictly.
+ */
 const updateDisputeStatusSchema = z.object({
   status: z.enum(DISPUTE_STATUSES, {
     message: `status must be one of ${DISPUTE_STATUSES.join(', ')}`,
@@ -29,6 +42,22 @@ const updateDisputeStatusSchema = z.object({
     .trim()
     .max(1000, 'note must be at most 1000 characters')
     .optional(),
+  resolutionOutcome: z
+    .enum(RESOLUTION_OUTCOMES, {
+      message: `resolutionOutcome must be one of ${RESOLUTION_OUTCOMES.join(', ')}`,
+    })
+    .optional(),
+  resolvedAmountCents: z
+    .number({ message: 'resolvedAmountCents must be a number' })
+    .int('resolvedAmountCents must be an integer')
+    .min(0, 'resolvedAmountCents must not be negative')
+    .max(Number.MAX_SAFE_INTEGER, 'resolvedAmountCents is too large')
+    .optional(),
 });
 
-module.exports = { addCommentSchema, updateDisputeStatusSchema, DISPUTE_STATUSES };
+module.exports = {
+  addCommentSchema,
+  updateDisputeStatusSchema,
+  DISPUTE_STATUSES,
+  RESOLUTION_OUTCOMES,
+};

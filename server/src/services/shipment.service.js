@@ -9,7 +9,13 @@ const { SHIPMENT_STATUSES } = require('../models/Shipment');
 const Dispute = require('../models/Dispute');
 const AuditEvent = require('../models/AuditEvent');
 const User = require('../models/User');
-const { appendEvent, verifyChain } = require('./auditChain.service');
+const {
+  appendEvent,
+  applyChainTip,
+  verifyChain,
+  verifyShipmentHeadSignature,
+  SIGNATURE_ALGORITHM,
+} = require('./auditChain.service');
 const { AppError } = require('../middleware/errorHandler');
 
 const DUPLICATE_KEY_ERROR = 11000;
@@ -139,8 +145,7 @@ async function createShipment(actor, { poNumber, supplierId, items }) {
     },
   });
 
-  shipment.chainHead = event.hash;
-  shipment.lastEventSeq = event.seq;
+  applyChainTip(shipment, event);
   await shipment.save();
 
   return shipment;
@@ -312,8 +317,7 @@ async function receiveShipment(actor, shipmentId, { items, note }) {
   shipment.receivedAt = new Date();
   shipment.receivedBy = actor.id;
   shipment.financialExposureCents = financialExposureCents;
-  shipment.chainHead = lastEvent.hash;
-  shipment.lastEventSeq = lastEvent.seq;
+  applyChainTip(shipment, lastEvent);
 
   await shipment.save();
 
@@ -331,9 +335,19 @@ async function getTimeline(actor, shipmentId) {
   return AuditEvent.find({ shipment: shipment._id }).sort({ seq: 1 }).lean();
 }
 
+/** The signed-head fields every verification response carries. */
+function signatureDetails(shipment) {
+  return {
+    chainHeadSignature: shipment.chainHeadSignature || null,
+    signatureValid: verifyShipmentHeadSignature(shipment),
+  };
+}
+
 /**
  * Recomputes the chain and compares its head with the shipment's cached
  * `chainHead`, so a rewritten chain that still verifies internally is caught.
+ * The head signature is reported in both outcomes: it answers a different
+ * question (“did our key sign this head?”) than the chain itself.
  *
  * @returns {Promise<{
  *   valid: boolean,
@@ -341,6 +355,8 @@ async function getTimeline(actor, shipmentId) {
  *   firstBrokenSeq: number | null,
  *   reason: string | null,
  *   headHash?: string,
+ *   chainHeadSignature: string | null,
+ *   signatureValid: boolean,
  * }>}
  */
 async function verifyShipmentChain(actor, shipmentId) {
@@ -349,7 +365,7 @@ async function verifyShipmentChain(actor, shipmentId) {
   const result = await verifyChain(shipment._id);
 
   if (!result.valid) {
-    return result;
+    return { ...result, ...signatureDetails(shipment) };
   }
 
   if (result.headHash !== shipment.chainHead) {
@@ -358,10 +374,11 @@ async function verifyShipmentChain(actor, shipmentId) {
       totalEvents: result.totalEvents,
       firstBrokenSeq: null,
       reason: 'CHAIN_HEAD_MISMATCH',
+      ...signatureDetails(shipment),
     };
   }
 
-  return result;
+  return { ...result, ...signatureDetails(shipment) };
 }
 
 /**
@@ -401,7 +418,155 @@ async function publicVerify(token) {
     headHash: result.headHash || null,
     firstBrokenSeq: headMatches ? null : result.firstBrokenSeq ?? null,
     reason: headMatches ? null : result.reason || 'CHAIN_HEAD_MISMATCH',
+    ...signatureDetails(shipment),
     verifiedAt: new Date().toISOString(),
+  };
+}
+
+/**
+ * Filename for the signed receipt. Same defensive cleaning as the PDF report so
+ * a PO number can never inject header or path syntax.
+ */
+function receiptFileName(poNumber) {
+  const safe = String(poNumber)
+    .replace(/[^A-Za-z0-9._-]/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 60);
+
+  return `proofchain-${safe || 'shipment'}-receipt.json`;
+}
+
+/**
+ * Portable, signed summary of a shipment that a supplier can hand to an
+ * auditor. Contains no pricing, comments, evidence or user PII.
+ *
+ * @param {{ id: string, role: string }} actor
+ * @param {string} shipmentId
+ * @returns {Promise<{
+ *   receipt: object,
+ *   fileName: string,
+ *   poNumber: string,
+ * }>}
+ */
+async function getSupplierReceipt(actor, shipmentId) {
+  const shipment = await loadVisibleShipment(actor, shipmentId);
+
+  // Only identity fields: the receipt is a portable proof, not a data dump.
+  await shipment.populate({ path: 'supplier', select: 'name email' });
+
+  const chain = await verifyChain(shipment._id);
+  const chainValid = Boolean(chain.valid && chain.headHash === shipment.chainHead);
+
+  const supplier = shipment.supplier;
+  const supplierId = String(supplier && supplier._id ? supplier._id : supplier);
+
+  return {
+    poNumber: shipment.poNumber,
+    fileName: receiptFileName(shipment.poNumber),
+    receipt: {
+      poNumber: shipment.poNumber,
+      shipmentId: String(shipment._id),
+      supplier: supplierId,
+      supplierName: (supplier && supplier.name) || null,
+      supplierEmail: (supplier && supplier.email) || null,
+      status: shipment.status,
+      lastEventSeq: shipment.lastEventSeq,
+      chainHead: shipment.chainHead || null,
+      chainHeadSignature: shipment.chainHeadSignature || null,
+      signatureAlgorithm: SIGNATURE_ALGORITHM,
+      chainValid,
+      signatureValid: verifyShipmentHeadSignature(shipment),
+      generatedAt: new Date().toISOString(),
+    },
+  };
+}
+
+/**
+ * Demo helper: corrupts one event's payload in place without touching its hash,
+ * so the next verification reports HASH_MISMATCH. The original payload is
+ * stashed on the event for `restoreShipmentChain`.
+ *
+ * @param {{ id: string, role: string }} actor
+ * @param {string} shipmentId
+ * @param {{ seq?: number }} [options]
+ * @returns {Promise<{ seq: number, alreadyTampered: boolean, verification: object }>}
+ */
+async function tamperShipmentChain(actor, shipmentId, { seq } = {}) {
+  const shipment = await loadVisibleShipment(actor, shipmentId);
+
+  const query = { shipment: shipment._id };
+
+  if (seq !== undefined) {
+    query.seq = seq;
+  }
+
+  const event =
+    seq === undefined
+      ? await AuditEvent.findOne(query).sort({ seq: -1 })
+      : await AuditEvent.findOne(query);
+
+  if (!event) {
+    throw new AppError('No audit event to tamper with', 404, {
+      code: 'EVENT_NOT_FOUND',
+    });
+  }
+
+  const alreadyTampered = Boolean(event.tamperedBackup);
+
+  if (!alreadyTampered) {
+    event.tamperedBackup = { payload: event.payload };
+    event.payload = {
+      ...(event.payload || {}),
+      tampered: true,
+      tamperedAt: new Date().toISOString(),
+      tamperedBy: String(actor.id),
+    };
+
+    // Mixed payloads need an explicit dirty mark before save().
+    event.markModified('payload');
+    event.markModified('tamperedBackup');
+    await event.save();
+  }
+
+  return {
+    seq: event.seq,
+    alreadyTampered,
+    verification: await verifyShipmentChain(actor, shipmentId),
+  };
+}
+
+/**
+ * Demo helper: puts a previously tampered event's payload back exactly as it
+ * was, which restores a valid chain.
+ *
+ * @param {{ id: string, role: string }} actor
+ * @param {string} shipmentId
+ * @returns {Promise<{ seq: number, verification: object }>}
+ */
+async function restoreShipmentChain(actor, shipmentId) {
+  const shipment = await loadVisibleShipment(actor, shipmentId);
+
+  const event = await AuditEvent.findOne({
+    shipment: shipment._id,
+    tamperedBackup: { $ne: null },
+  }).sort({ seq: -1 });
+
+  if (!event) {
+    throw new AppError('This shipment has no tampered event to restore', 409, {
+      code: 'NOT_TAMPERED',
+    });
+  }
+
+  event.payload = event.tamperedBackup.payload;
+  event.tamperedBackup = null;
+  event.markModified('payload');
+  event.markModified('tamperedBackup');
+  await event.save();
+
+  return {
+    seq: event.seq,
+    verification: await verifyShipmentChain(actor, shipmentId),
   };
 }
 
@@ -413,4 +578,8 @@ module.exports = {
   getTimeline,
   verifyShipmentChain,
   publicVerify,
+  getSupplierReceipt,
+  receiptFileName,
+  tamperShipmentChain,
+  restoreShipmentChain,
 };

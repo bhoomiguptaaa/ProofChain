@@ -7,7 +7,7 @@ const path = require('path');
 const mongoose = require('mongoose');
 
 const Evidence = require('../models/Evidence');
-const { appendEvent } = require('./auditChain.service');
+const { appendEvent, applyChainTip } = require('./auditChain.service');
 const { getShipmentById } = require('./shipment.service');
 const { assertAllowedFileType } = require('../middleware/upload');
 const { AppError } = require('../middleware/errorHandler');
@@ -112,8 +112,7 @@ async function uploadEvidence(actor, shipmentId, file, caption = '', options = {
     evidence.auditEvent = event._id;
     await evidence.save();
 
-    shipment.chainHead = event.hash;
-    shipment.lastEventSeq = event.seq;
+    applyChainTip(shipment, event);
     await shipment.save();
 
     return evidence;

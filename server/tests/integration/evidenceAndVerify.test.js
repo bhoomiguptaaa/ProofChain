@@ -406,15 +406,19 @@ describe('GET /api/verify/:token', () => {
 
     expect(res.status).toBe(200);
     expect(Object.keys(res.body).sort()).toEqual([
+      'chainHeadSignature',
       'firstBrokenSeq',
       'headHash',
       'poNumber',
       'reason',
+      'signatureValid',
       'status',
       'totalEvents',
       'valid',
       'verifiedAt',
     ]);
+    expect(res.body.chainHeadSignature).toMatch(/^[0-9a-f]{64}$/);
+    expect(res.body.signatureValid).toBe(true);
     expect(res.body).toMatchObject({
       valid: true,
       poNumber: 'PO-EV-1',
