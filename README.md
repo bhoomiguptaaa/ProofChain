@@ -2,6 +2,28 @@
 
 ![CI](https://github.com/bhoomiguptaaa/ProofChain/actions/workflows/ci.yml/badge.svg)
 
+## Live Demo
+
+**<https://proof-chain-mu.vercel.app>**
+
+The API runs on Render's free tier, which spins down when it is idle, so the **first request after a
+quiet period can take ~30–50 seconds** while the instance wakes up. If a page looks empty on first
+load, give it a moment and refresh.
+
+Nothing needs to be typed: the sign-in page at [`/login`](https://proof-chain-mu.vercel.app/login)
+has **1-click demo login buttons** for each of the four seeded roles.
+
+### Demo Credentials
+
+All seeded accounts share the password **`DemoPassword123!`**.
+
+| Email | Role | What it can do |
+| --- | --- | --- |
+| `procurement@proofchain.local` | procurement | Create purchase orders, resolve disputes, use the tamper demo |
+| `warehouse@proofchain.local` | warehouse | Record receipts; shortages and damage auto-open a dispute |
+| `supplier@proofchain.local` | supplier | See own shipments, declare dispatch quantities, comment on disputes |
+| `admin@proofchain.local` | admin | Everything above, across all shipments |
+
 ## Overview
 
 **Tamper-evident shipment delivery tracking.** ProofChain turns a purchase order, its warehouse
@@ -143,6 +165,32 @@ of which **460 received**, **10 damaged**, **40 missing** — `(40 + 10) × $10.
 
 ---
 
+## Walkthrough & Screenshots
+
+All screenshots below were captured from the seeded demo data (`PO-2026-1001`).
+
+**1. Dashboard — open exposure and active disputes at a glance**
+
+![ProofChain dashboard listing shipments, open exposure by supplier and a reconciliation alert](./docs/assets/dashboard.png)
+
+**2. Three-way reconciliation — ordered vs. supplier-declared vs. warehouse-received**
+
+![Three-way reconciliation card showing 500 ordered, 470 declared and 460 received with $500.00 exposure](./docs/assets/reconciliation.png)
+
+**3. Tamper detection — one rewritten event breaks the chain at an exact sequence number**
+
+![Timeline with a red Integrity compromised banner reporting first broken event 7 with reason HASH_MISMATCH](./docs/assets/tamper-broken.png)
+
+**4. Evidence hashing and the dispute room**
+
+![Evidence card with a SHA-256 hashed upload above the dispute room status workflow](./docs/assets/dispute-evidence.png)
+
+**5. Public proof verifier — signed out, no account, no sensitive data**
+
+![Public verify page showing Chain valid with PO number, status, event count, head hash and signature verdict](./docs/assets/public-verify.png)
+
+---
+
 ## Testing & Verification
 
 ```bash
@@ -175,3 +223,22 @@ Base path `/api`. All routes are JSON; unsafe methods require the CSRF header an
 Writes are role-gated (`procurement`/`admin` create POs, `warehouse`/`admin` receive, all
 participants comment, `procurement`/`admin` change dispute status) and suppliers see their own
 shipments only.
+
+---
+
+## Limitations
+
+This is a focused demo, not a hardened multi-tenant product. The known gaps:
+
+- **Cold starts and ephemeral storage on free hosting.** The API runs on Render's free tier, which
+  spins the service down after inactivity — the first request after a quiet period takes **~30–50
+  seconds** to wake. Uploaded evidence files are also written to the instance's **ephemeral local
+  disk**, so they do not survive a redeploy or a restart. A production deployment should mount
+  persistent storage or move evidence to object storage (S3/R2) and hash the stored bytes.
+- **Single-organization scope.** Shipments are scoped per **supplier account**, while procurement,
+  warehouse and admin users all share **one buyer organization**. There are no separate tenant
+  workspaces, per-tenant roles or cross-organization isolation yet.
+- **Demo tamper endpoint.** `ENABLE_TAMPER_DEMO=true` is enabled on the live preview so reviewers can
+  break and repair a single event and watch **Verify chain** flip between valid and
+  `Broken at #n · HASH_MISMATCH`. It is **disabled by default in production** (`false`) — remove it,
+  or keep the flag off, for any real deployment.
